@@ -25,6 +25,7 @@ test('console proxy requires fresh TAYCO admin and independent sealed Connect ad
   assert.equal(new URL(url).origin,process.env.TAYCO_CONNECT_ORIGIN);
   assert.equal(headers.get('origin'),process.env.TAYCO_CONNECT_ORIGIN);
   assert.ok(!headers.get('cookie')?.includes('tayco_session'));
+  if(!url.endsWith('/device-challenge')) {assert.equal(headers.get('x-connect-challenge'),'synthetic-challenge');assert.equal(headers.get('x-connect-proof'),'synthetic-proof');}
   assert.equal(init?.redirect,'error');assert.equal(init?.cache,'no-store');
   if(url.endsWith('/login'))return Response.json({username:'fixture',role:upstreamRole},{headers:{'Set-Cookie':'__Host-tayco_connect='+token+'; Path=/; HttpOnly; Secure; SameSite=Strict'}});
   if(upstreamStatus!==200)return Response.json({error:'Forbidden'},{status:upstreamStatus});
@@ -32,7 +33,7 @@ test('console proxy requires fresh TAYCO admin and independent sealed Connect ad
   return Response.json({ok:true});
  };
  try{
-  const req=(cookie='',body?:unknown,origin='https://tayco.example')=>new Request('https://tayco.example/api/admin/connect',{method:body?'POST':'GET',headers:{cookie,origin,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+  const req=(cookie='',body?:unknown,origin='https://tayco.example')=>new Request('https://tayco.example/api/admin/connect',{method:body?'POST':'GET',headers:{cookie,origin,'Content-Type':'application/json','X-Connect-Challenge':'synthetic-challenge','X-Connect-Proof':'synthetic-proof'},...(body?{body:JSON.stringify(body)}:{})});
   assert.equal((await connectAdmin(req())).status,401);assert.equal(calls.length,0);
   await provisionAdmin('admin@fixture.test',password,'fixture');
   const login=await signIn('admin@fixture.test',password);
@@ -41,7 +42,7 @@ test('console proxy requires fresh TAYCO admin and independent sealed Connect ad
   assert.equal((await connectAdmin(req(portal,{action:'login'},'https://foreign.test'))).status,403);
   upstreamRole='member';
   assert.equal((await connectAdmin(req(portal,{action:'login',email:'member@fixture.test',password,code:'123456'}))).status,403);
-  assert.ok(calls.at(-1)!.url.endsWith('/logout'));
+  assert.equal((calls.at(-1)!.body as {adminOnly:boolean}).adminOnly,true);
   upstreamRole='admin';
   const verified=await connectAdmin(req(portal,{action:'login',email:'admin@fixture.test',password,code:'123456'}));
   assert.equal(verified.status,200);
