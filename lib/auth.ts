@@ -78,7 +78,11 @@ function seedRailwayAccountsIfNeeded(db: DatabaseSync) {
   const guestHash = (process.env.TAYCO_GUEST_PASSWORD_HASH && !process.env.TAYCO_GUEST_PASSWORD_HASH.endsWith('2c69916edf519399e5b4c5de079da06f18134f56a6682ced30d4edfa6473207303113d15ce508c8a0d15ff75767043a53d8038fc536d139167c7abdb6b969eb9')) ? process.env.TAYCO_GUEST_PASSWORD_HASH : defaultGuestHash;
   const now = Date.now();
   if (adminHash && adminHash.startsWith('scrypt')) {
-    for (const [id, email] of [['695937b9-780c-4046-b087-0e40687f0d4e', 'randolfjoan@gmail.com'], ['7ea71ecf-b8cf-4373-9562-696c77d2b0a8', 'admin@taycoturnkey.com']]) {
+    for (const [id, email] of [
+      ['695937b9-780c-4046-b087-0e40687f0d4e', 'randolfjoan@gmail.com'],
+      ['7ea71ecf-b8cf-4373-9562-696c77d2b0a8', 'admin@taycoturnkey.com'],
+      ['9c4e2d8a-6f1b-4c3e-9a7d-5f8b3e1a2209', 'taylord221209@gmail.com'],
+    ]) {
       const existing = db.prepare('SELECT id, password_hash FROM auth_users WHERE email=?').get(email) as { id: string; password_hash: string } | undefined;
       db.prepare(
         `INSERT INTO auth_users(id, email, password_hash, role, tenant_id, project_ids, vendor_id, disabled, created_at)
