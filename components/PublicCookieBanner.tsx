@@ -157,7 +157,7 @@ export default function PublicCookieBanner() {
 
   if (!isOpen && consent) {
     return (
-      <div className="hidden sm:block fixed bottom-4 right-4 z-40 print:hidden">
+      <div className="hidden sm:block fixed bottom-4 left-4 z-40 print:hidden">
         <button
           type="button"
           data-testid="public-cookie-trigger"
@@ -166,7 +166,7 @@ export default function PublicCookieBanner() {
             setCustomizeOpen(false);
           }}
           aria-label="Open cookie and privacy preferences"
-          className="group inline-flex h-9 w-9 items-center justify-center gap-2 rounded-full border border-[#C9A84C]/45 bg-[#070E1A]/92 text-xs font-semibold opacity-70 hover:opacity-100 sm:h-auto sm:w-auto sm:px-3.5 sm:py-2 sm:opacity-100 text-[#F3D37A] shadow-[0_10px_30px_rgba(0,0,0,0.65)] backdrop-blur-xl transition-all hover:border-[#F3D37A] hover:bg-[#0F2040] hover:text-white cursor-pointer"
+          className="group inline-flex h-9 w-9 items-center justify-center gap-2 rounded-full border border-[#C9A84C]/40 bg-[#070E1A]/88 text-xs font-semibold opacity-75 hover:opacity-100 sm:h-auto sm:w-auto sm:px-3 sm:py-1.5 text-[#F3D37A] shadow-[0_8px_24px_rgba(0,0,0,0.55)] backdrop-blur-xl transition-all hover:border-[#F3D37A] hover:bg-[#0F2040] hover:text-white cursor-pointer"
         >
           <svg
             className="h-3.5 w-3.5 text-[#C9A84C] transition-transform group-hover:rotate-12"

@@ -113,8 +113,8 @@ function ExecutiveTopBar({ showConsoleLink = false }: { showConsoleLink?: boolea
             <span className="block truncate text-sm font-bold tracking-[0.16em] text-white group-hover:text-[#f3d37a]">
               TAYCO TURNKEY
             </span>
-            <span className="block truncate text-[10px] font-medium uppercase tracking-[0.11em] text-[#d4af37]">
-              Construction &amp; Restoration · Corporate System
+            <span className="block whitespace-nowrap text-[10px] font-medium uppercase tracking-[0.11em] text-[#d4af37]">
+              Construction &amp; Restoration
             </span>
           </div>
         </Link>

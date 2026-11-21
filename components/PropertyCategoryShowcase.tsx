@@ -401,7 +401,7 @@ function MarketSpecialtyInteractiveCard({
                       e.stopPropagation();
                       handleSelectMood(m.id);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 min-h-[30px] whitespace-nowrap rounded-full text-[9px] font-mono font-bold cursor-pointer transition-all duration-300"
+                    className="inline-flex items-center gap-1 px-2.5 min-h-[44px] sm:min-h-[30px] whitespace-nowrap rounded-full text-[10px] sm:text-[9px] font-mono font-bold cursor-pointer transition-all duration-300"
                     style={{
                       background: active ? "#E5C97B" : "transparent",
                       color: active ? "#050A14" : "#CBD5E1",
@@ -448,7 +448,7 @@ function MarketSpecialtyInteractiveCard({
                     selectFrame(idx);
                   }}
                   onPointerEnter={() => selectFrame(idx)}
-                  className="min-w-[30px] min-h-[28px] px-2 shrink-0 whitespace-nowrap leading-none rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer flex items-center justify-center border"
+                  className="min-w-[44px] min-h-[44px] sm:min-w-[30px] sm:min-h-[28px] px-2 shrink-0 whitespace-nowrap leading-none rounded-lg text-xs sm:text-[10px] font-mono font-bold transition-all cursor-pointer flex items-center justify-center border"
                   style={{
                     background: isSelected
                       ? "linear-gradient(135deg, #F6E29C 0%, #C9A84C 100%)"

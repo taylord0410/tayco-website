@@ -82,7 +82,7 @@ export default function Navbar() {
     const dismiss = (event: PointerEvent) => {
       if (event.target instanceof Node && !headerRef.current?.contains(event.target)) setOpen(false);
     };
-    const desktop = window.matchMedia("(min-width: 1440px)");
+    const desktop = window.matchMedia("(min-width: 1280px)");
     const onResize = () => {
       if (desktop.matches) {
         const focusedInPanel = document.activeElement?.closest("#tayco-mobile-navigation");

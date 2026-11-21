@@ -41,7 +41,7 @@
   .tayco-site-header .tayco-brand { gap: .4rem; }
   .tayco-site-header .tayco-mobile-actions { gap: .35rem; }
 }
-@media (min-width: 1440px) {
+@media (min-width: 1280px) {
   .tayco-site-header .tayco-desktop-navigation {
     display: flex;
     min-width: 0;
@@ -49,11 +49,16 @@
     margin-left: 0;
   }
   .tayco-site-header .tayco-nav-pill-dock .tayco-nav-link {
-    padding-inline: .65rem;
+    padding-inline: .5rem;
     flex-shrink: 0;
   }
   .tayco-site-header .tayco-mobile-actions,
   .tayco-site-header .tayco-mobile-navigation:not([hidden]) {
     display: none;
+  }
+}
+@media (min-width: 1440px) {
+  .tayco-site-header .tayco-nav-pill-dock .tayco-nav-link {
+    padding-inline: .65rem;
   }
 }

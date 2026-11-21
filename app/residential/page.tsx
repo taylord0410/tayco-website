@@ -418,7 +418,7 @@ export default function ResidentialPage() {
                 className="orbital-caption rounded-full bg-slate-950/80 backdrop-blur-md border border-amber-400/45 shadow-2xl p-1 shrink-0"
                 aria-hidden="true"
               >
-                <svg viewBox="0 0 120 120">
+                <svg viewBox="-10 -10 140 140">
                   <defs>
                     <path
                       id="residential-orbit-path"
