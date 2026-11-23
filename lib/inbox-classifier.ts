@@ -1,3 +1,10 @@
+import {
+  mergeThreatAssessments,
+  scanTextThreat,
+  type ThreatAssessment,
+  type ThreatFinding,
+} from './threat-scanner';
+
 export type SubmissionCategory =
   | 'client_lead'
   | 'vendor_subcontractor'
@@ -22,6 +29,7 @@ export interface SubmissionClassification {
   reasons: string[];
   isAutoAckEligible: boolean;
   suggestedReply: SuggestedReply;
+  threatAssessment: ThreatAssessment;
 }
 
 export interface ClassifySubmissionInput {
@@ -68,7 +76,14 @@ export function isAutoAckEligibleCategory(category: SubmissionCategory): boolean
 function collectPayloadStrings(payload?: Record<string, unknown>): string[] {
   if (!payload || typeof payload !== 'object') return [];
   const out: string[] = [];
-  const skipKeys = new Set(['referenceImages', 'referenceImageIds', 'html']);
+  const skipKeys = new Set([
+    'referenceImages',
+    'referenceImageIds',
+    'html',
+    'securityScan',
+    'attachments',
+    'attachmentNames',
+  ]);
   for (const [key, val] of Object.entries(payload)) {
     if (skipKeys.has(key)) continue;
     if (typeof val === 'string' && val.trim()) {
@@ -80,6 +95,91 @@ function collectPayloadStrings(payload?: Record<string, unknown>): string[] {
     }
   }
   return out;
+}
+
+function collectAttachmentNames(payload?: Record<string, unknown>): string[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const names: string[] = [];
+  if (Array.isArray(payload.attachmentNames)) {
+    for (const item of payload.attachmentNames) {
+      if (typeof item === 'string' && item.trim()) names.push(item.trim());
+    }
+  }
+  if (Array.isArray(payload.attachments)) {
+    for (const item of payload.attachments) {
+      if (typeof item === 'string' && item.trim()) {
+        names.push(item.trim());
+      } else if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        const fname =
+          typeof rec.filename === 'string'
+            ? rec.filename
+            : typeof rec.name === 'string'
+              ? rec.name
+              : '';
+        if (fname.trim()) names.push(fname.trim());
+      }
+    }
+  }
+  return names;
+}
+
+function isThreatFinding(value: unknown): value is ThreatFinding {
+  if (!value || typeof value !== 'object') return false;
+  const r = value as Record<string, unknown>;
+  return (
+    typeof r.category === 'string' &&
+    typeof r.severity === 'string' &&
+    typeof r.code === 'string' &&
+    typeof r.label === 'string' &&
+    typeof r.evidence === 'string'
+  );
+}
+
+function extractPersistedScans(payload?: Record<string, unknown>): ThreatAssessment[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const scans: ThreatAssessment[] = [];
+
+  const hydrateCompact = (raw: unknown) => {
+    if (!raw || typeof raw !== 'object') return;
+    const rec = raw as Record<string, unknown>;
+    if (
+      rec.verdict !== 'clean' &&
+      rec.verdict !== 'suspicious' &&
+      rec.verdict !== 'quarantined'
+    ) {
+      return;
+    }
+    const findings = Array.isArray(rec.findings) ? rec.findings.filter(isThreatFinding) : [];
+    const riskScore = typeof rec.riskScore === 'number' && Number.isFinite(rec.riskScore) ? rec.riskScore : 0;
+    scans.push({
+      verdict: rec.verdict,
+      riskScore,
+      findings,
+      scannedAt: typeof rec.scannedAt === 'string' ? rec.scannedAt : new Date().toISOString(),
+      summary: typeof rec.summary === 'string' ? rec.summary : '',
+      blockDownload: rec.verdict === 'quarantined',
+      blockAutoAck: rec.verdict === 'quarantined' || rec.verdict === 'suspicious',
+    });
+  };
+
+  hydrateCompact(payload.securityScan);
+  if (Array.isArray(payload.attachments)) {
+    for (const att of payload.attachments) {
+      if (att && typeof att === 'object') {
+        hydrateCompact((att as Record<string, unknown>).securityScan);
+      }
+    }
+  }
+  return scans;
+}
+
+function securityReasonTag(assessment: ThreatAssessment): string | null {
+  if (!assessment.blockAutoAck) return null;
+  const topLabel = assessment.findings[0]?.label || 'Threat detected';
+  return assessment.verdict === 'quarantined'
+    ? `Security quarantine: ${topLabel}`
+    : `Security alert: ${topLabel}`;
 }
 
 function normalizeText(parts: Array<string | undefined | null>): string {
@@ -491,14 +591,33 @@ export function classifyWebsiteSubmission(input: ClassifySubmissionInput): Submi
   const senderEmail = (input.senderEmail || '').trim().toLowerCase();
   const senderPhone = (input.senderPhone || '').trim();
 
+  const payloadStrings = collectPayloadStrings(input.payload);
   const text = normalizeText([
     input.senderName,
     senderEmail,
     input.companyOrType,
     input.location,
     input.summary,
-    ...collectPayloadStrings(input.payload),
+    ...payloadStrings,
   ]);
+
+  const rawTextScan = scanTextThreat({
+    subject:
+      typeof input.payload?.subject === 'string'
+        ? input.payload.subject
+        : input.companyOrType,
+    text: [input.summary, ...payloadStrings].filter(Boolean).join('\n'),
+    html: typeof input.payload?.html === 'string' ? input.payload.html : undefined,
+    senderEmail: input.senderEmail,
+    senderName: input.senderName,
+    attachmentNames: collectAttachmentNames(input.payload),
+  });
+  const persistedScans = extractPersistedScans(input.payload);
+  const threatAssessment =
+    persistedScans.length > 0
+      ? mergeThreatAssessments([rawTextScan, ...persistedScans])
+      : rawTextScan;
+  const secTag = securityReasonTag(threatAssessment);
 
   let category: SubmissionCategory;
   let priority: SubmissionPriority;
@@ -561,25 +680,35 @@ export function classifyWebsiteSubmission(input: ClassifySubmissionInput): Submi
       overridePriority = classifyClientLead(formKind, input, text).priority;
     }
 
-    const mergedReasons = ['Manual override', ...reasons.filter((r) => r !== 'Manual override')].slice(0, 4);
+    const mergedReasons = [
+      'Manual override',
+      ...(secTag ? [secTag] : []),
+      ...reasons.filter((r) => r !== 'Manual override' && r !== secTag),
+    ].slice(0, 4);
     return {
       category: override,
       label: CATEGORY_LABELS[override],
       priority: overridePriority,
       confidencePct: 100,
       reasons: mergedReasons,
-      isAutoAckEligible: isAutoAckEligibleCategory(override),
+      isAutoAckEligible: threatAssessment.blockAutoAck ? false : isAutoAckEligibleCategory(override),
       suggestedReply: buildSuggestedReply(override, input),
+      threatAssessment,
     };
   }
+
+  const finalReasons = secTag
+    ? [secTag, ...reasons.filter((r) => r !== secTag)].slice(0, 4)
+    : reasons.slice(0, 4);
 
   return {
     category,
     label: CATEGORY_LABELS[category],
     priority,
     confidencePct,
-    reasons: reasons.slice(0, 4),
-    isAutoAckEligible: isAutoAckEligibleCategory(category),
+    reasons: finalReasons,
+    isAutoAckEligible: threatAssessment.blockAutoAck ? false : isAutoAckEligibleCategory(category),
     suggestedReply: buildSuggestedReply(category, input),
+    threatAssessment,
   };
 }

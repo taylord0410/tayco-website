@@ -17,6 +17,11 @@ import {
   type SubmissionClassification,
   type SubmissionFormKind,
 } from './inbox-classifier';
+import {
+  summarizeThreatScan,
+  type CompactThreatScan,
+  type ThreatAssessment,
+} from './threat-scanner';
 
 export type Kind = 'project' | 'lead' | 'vendor' | 'document' | 'hours' | 'invoice' | 'note' | 'change' | 'bid' | 'purchase_order' | 'compliance' | 'estimate' | 'proposal' | 'corporate_meeting' | 'followup';
 export type Data = Record<string, unknown>;
@@ -568,10 +573,12 @@ function mutate(actor: Actor, input: Data): Entry {
   throw new ErpError(422,'Unknown action.');
 }
 
-export function registerDocument(actor:Actor, input:{blobPath:string;name:string;contentType:string;type:string;projectId?:string}) {
+export function registerDocument(actor:Actor, input:{blobPath:string;name:string;contentType:string;type:string;projectId?:string;securityScan?:ThreatAssessment}) {
   if(!['admin','staff','vendor'].includes(actor.role))throw new ErpError(403,'Document submission is available to the assigned team and providers.');
   const projectId=input.projectId?project(actor,input.projectId).id:'';
-  return transact(()=>create(actor,'document',{...input,status:'pending_review',visibility:'owner',expiresAt:null},projectId));
+  const { securityScan, ...docFields } = input;
+  const compactScan = securityScan ? summarizeThreatScan(securityScan) : undefined;
+  return transact(()=>create(actor,'document',{...docFields,...(compactScan ? { securityScan: compactScan } : {}),status:'pending_review',visibility:'owner',expiresAt:null},projectId));
 }
 export function documentForActor(actor:Actor,id:string) {requireWorkspaceActor(actor);return requireEntry(actor,id,'document');}
 export function validateInvitationAssignments(actor:Actor, projectIds:string[], vendorId?:string) {
@@ -610,6 +617,7 @@ export type WebsiteSubmissionItem = {
   readBy: string | null;
   categoryOverride: SubmissionCategory | null;
   classification: SubmissionClassification;
+  threatAssessment: ThreatAssessment;
   replies: WebsiteSubmissionReply[];
 };
 
@@ -622,6 +630,8 @@ export type WebsiteSubmissionCategoryCounts = {
   investor_partner: number;
   outreach_spam: number;
   internal_test: number;
+  quarantined: number;
+  suspicious: number;
 };
 
 export function computeWebsiteSubmissionCategoryCounts(
@@ -637,6 +647,8 @@ export function computeWebsiteSubmissionCategoryCounts(
     investor_partner: active.filter((s) => s.classification.category === 'investor_partner').length,
     outreach_spam: active.filter((s) => s.classification.category === 'outreach_spam').length,
     internal_test: active.filter((s) => s.classification.category === 'internal_test').length,
+    quarantined: active.filter((s) => s.threatAssessment.verdict === 'quarantined').length,
+    suspicious: active.filter((s) => s.threatAssessment.verdict === 'suspicious').length,
   };
 }
 
@@ -752,6 +764,7 @@ function hydrateWebsiteSubmissionRow(
     readBy: r.read_by,
     categoryOverride,
     classification,
+    threatAssessment: classification.threatAssessment,
     replies,
   };
 }
@@ -970,6 +983,13 @@ export function ingestInboundWebsiteEmail(input: {
   messageId?: string;
   receivedAt?: string;
   tenantId?: string;
+  attachments?: Array<{
+    filename: string;
+    contentType?: string;
+    sizeBytes?: number;
+    securityScan?: CompactThreatScan;
+  }>;
+  securityScan?: ThreatAssessment | CompactThreatScan;
 }): WebsiteSubmissionItem & { deduplicated: boolean } {
   const cipherKey = submissionCipherKey();
   const tenantId = input.tenantId || process.env.TAYCO_PUBLIC_TENANT_ID || 'tayco_llc';
@@ -1011,6 +1031,19 @@ export function ingestInboundWebsiteEmail(input: {
     }
 
     const id = randomUUID();
+    const compactSecurityScan = input.securityScan
+      ? 'findingsCount' in input.securityScan
+        ? input.securityScan
+        : summarizeThreatScan(input.securityScan)
+      : undefined;
+    const compactAttachments = Array.isArray(input.attachments) && input.attachments.length > 0
+      ? input.attachments.slice(0, 20).map((att) => ({
+          filename: String(att.filename || '').slice(0, 200),
+          ...(att.contentType ? { contentType: String(att.contentType).slice(0, 120) } : {}),
+          ...(typeof att.sizeBytes === 'number' ? { sizeBytes: att.sizeBytes } : {}),
+          ...(att.securityScan ? { securityScan: att.securityScan } : {}),
+        }))
+      : undefined;
     const payload: Record<string, unknown> = {
       source: 'inbound_email',
       from: input.from.trim(),
@@ -1021,6 +1054,8 @@ export function ingestInboundWebsiteEmail(input: {
       text: rawText,
       ...(rawHtml ? { html: rawHtml.slice(0, 50_000) } : {}),
       ...(messageId ? { message_id: messageId, messageId } : {}),
+      ...(compactAttachments ? { attachments: compactAttachments } : {}),
+      ...(compactSecurityScan ? { securityScan: compactSecurityScan } : {}),
       receivedAt: createdAt,
     };
 

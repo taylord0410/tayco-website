@@ -2,11 +2,21 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { ErpError, ingestInboundWebsiteEmail } from '@/lib/erp';
 import { notifyAdminInboundEmail } from '@/lib/notifications';
+import {
+  mergeThreatAssessments,
+  scanTextThreat,
+  scanUploadedFileThreat,
+  summarizeThreatScan,
+  type CompactThreatScan,
+  type ThreatAssessment,
+} from '@/lib/threat-scanner';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const MAX_INBOUND_BYTES = 262_144;
+const MAX_INBOUND_BYTES = 15 * 1024 * 1024;
+const MAX_ATTACHMENT_BINARY_BYTES = 10 * 1024 * 1024;
+const MAX_ATTACHMENTS = 10;
 const NO_STORE = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 
 function constantTimeSecretMatches(provided: string, expected: string): boolean {
@@ -94,12 +104,75 @@ export async function POST(request: Request) {
           ? body.message_id.trim()
           : undefined;
     const receivedAt = typeof body.receivedAt === 'string' ? body.receivedAt.trim() : undefined;
+    const rawAttachments = Array.isArray(body.attachments) ? body.attachments : [];
 
     if (!from) throw new ErpError(422, 'Sender "from" address is required.');
     if (!to) throw new ErpError(422, 'Recipient "to" mailbox is required.');
     if (!text?.trim() && !html?.trim()) {
       throw new ErpError(422, 'Inbound email must include "text" or "html" content.');
     }
+
+    const attachmentNames: string[] = [];
+    const scannedAttachments: Array<{
+      filename: string;
+      contentType?: string;
+      sizeBytes?: number;
+      securityScan?: CompactThreatScan;
+    }> = [];
+    const threatAssessments: ThreatAssessment[] = [];
+
+    for (const rawAtt of rawAttachments.slice(0, MAX_ATTACHMENTS)) {
+      if (!rawAtt || typeof rawAtt !== 'object') continue;
+      const att = rawAtt as Record<string, unknown>;
+      const filename = typeof att.filename === 'string' ? att.filename.trim() : '';
+      if (!filename) continue;
+      attachmentNames.push(filename);
+      const contentType = typeof att.contentType === 'string' ? att.contentType.trim() : undefined;
+      const contentBase64 = typeof att.contentBase64 === 'string' ? att.contentBase64.trim() : '';
+
+      if (contentBase64) {
+        const estimatedBytes = Math.ceil((contentBase64.length * 3) / 4);
+        if (estimatedBytes <= MAX_ATTACHMENT_BINARY_BYTES + 1024) {
+          const decoded = Buffer.from(contentBase64, 'base64');
+          if (decoded.length <= MAX_ATTACHMENT_BINARY_BYTES) {
+            const fileScan = scanUploadedFileThreat(decoded, filename, contentType);
+            threatAssessments.push(fileScan);
+            scannedAttachments.push({
+              filename,
+              contentType,
+              sizeBytes: decoded.length,
+              securityScan: summarizeThreatScan(fileScan),
+            });
+            continue;
+          }
+        }
+        const oversizedScan = scanUploadedFileThreat(Buffer.alloc(0), filename, contentType);
+        threatAssessments.push(oversizedScan);
+        scannedAttachments.push({
+          filename,
+          contentType,
+          sizeBytes: estimatedBytes,
+          securityScan: summarizeThreatScan(oversizedScan),
+        });
+      } else {
+        scannedAttachments.push({
+          filename,
+          contentType,
+        });
+      }
+    }
+
+    const textScan = scanTextThreat({
+      subject,
+      text,
+      html,
+      senderEmail: from,
+      senderName: fromName,
+      attachmentNames,
+    });
+    threatAssessments.unshift(textScan);
+    const combinedAssessment =
+      threatAssessments.length > 1 ? mergeThreatAssessments(threatAssessments) : textScan;
 
     const ingested = ingestInboundWebsiteEmail({
       from,
@@ -110,15 +183,43 @@ export async function POST(request: Request) {
       html,
       messageId,
       receivedAt,
+      attachments: scannedAttachments.length > 0 ? scannedAttachments : undefined,
+      securityScan: combinedAssessment,
     });
+
+    const isQuarantined = ingested.threatAssessment.verdict === 'quarantined';
+    if (isQuarantined) {
+      console.warn('TAYCO inbound email quarantined by security scanner', {
+        submissionId: ingested.id,
+        riskScore: ingested.threatAssessment.riskScore,
+        codes: ingested.threatAssessment.findings.map((f) => f.code),
+      });
+    }
 
     let adminNotified = false;
     if (
       !ingested.deduplicated &&
-      ingested.classification.category !== 'outreach_spam' &&
-      ingested.classification.category !== 'internal_test'
+      (isQuarantined ||
+        (ingested.classification.category !== 'outreach_spam' &&
+          ingested.classification.category !== 'internal_test'))
     ) {
-      const notifyRes = await notifyAdminInboundEmail(ingested);
+      const notifyTarget = isQuarantined
+        ? {
+            ...ingested,
+            companyOrType: `[SECURITY QUARANTINE] ${ingested.companyOrType || '(No subject)'}`,
+            classification: {
+              ...ingested.classification,
+              category:
+                ingested.classification.category === 'outreach_spam' ||
+                ingested.classification.category === 'internal_test'
+                  ? ('client_lead' as const)
+                  : ingested.classification.category,
+              label: `[SECURITY QUARANTINE] ${ingested.classification.label}`,
+              priority: 'high' as const,
+            },
+          }
+        : ingested;
+      const notifyRes = await notifyAdminInboundEmail(notifyTarget);
       adminNotified = notifyRes.notified;
     }
 
@@ -129,6 +230,7 @@ export async function POST(request: Request) {
         deduplicated: ingested.deduplicated,
         id: ingested.id,
         classification: ingested.classification,
+        threatAssessment: ingested.threatAssessment,
         adminNotified,
         item: ingested,
       },

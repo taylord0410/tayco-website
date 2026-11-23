@@ -10,6 +10,7 @@ import {
   type SubmissionCategory,
   type SubmissionPriority,
 } from "@/lib/inbox-classifier";
+import type { ThreatAssessment, ThreatVerdict } from "@/lib/threat-scanner";
 
 const FORM_BADGE: Record<
   WebsiteSubmissionItem["formKind"],
@@ -98,8 +99,34 @@ type InboxFilter =
   | "investor_partner"
   | "outreach_spam"
   | "internal_test"
+  | "threats"
   | "unread"
   | "archived";
+
+const THREAT_BADGE: Record<
+  ThreatVerdict,
+  { label: string; icon: string; badgeClass: string }
+> = {
+  clean: {
+    label: "Clean",
+    icon: "✓",
+    badgeClass: "border-emerald-400/35 bg-emerald-500/10 text-emerald-300",
+  },
+  suspicious: {
+    label: "Suspicious",
+    icon: "⚠",
+    badgeClass: "border-amber-400/60 bg-amber-500/20 text-amber-100",
+  },
+  quarantined: {
+    label: "Quarantined",
+    icon: "🛡",
+    badgeClass: "border-rose-500/80 bg-rose-600/30 text-rose-100",
+  },
+};
+
+function getItemThreat(item: WebsiteSubmissionItem): ThreatAssessment | null {
+  return item.threatAssessment ?? item.classification?.threatAssessment ?? null;
+}
 
 type ReplyDraftState = {
   open: boolean;
@@ -297,6 +324,9 @@ export function AdminSubmissionsBell({
                 const pri = item.classification?.priority
                   ? PRIORITY_BADGE[item.classification.priority]
                   : null;
+                const threat = getItemThreat(item);
+                const threatVerdict: ThreatVerdict = threat?.verdict ?? "clean";
+                const threatBadge = THREAT_BADGE[threatVerdict];
                 const isUnread = item.status === "unread";
                 return (
                   <article
@@ -304,13 +334,25 @@ export function AdminSubmissionsBell({
                     data-testid={`notification-item-${item.id}`}
                     className={
                       "rounded-xl border p-3 transition " +
-                      (isUnread
-                        ? "border-l-4 border-amber-300/45 border-l-[#eab869] bg-[#102342]"
-                        : "border-slate-700/70 bg-[#0b182e]/80")
+                      (threatVerdict === "quarantined"
+                        ? "border-l-4 border-rose-500/70 border-l-rose-500 bg-rose-950/35"
+                        : isUnread
+                          ? "border-l-4 border-amber-300/45 border-l-[#eab869] bg-[#102342]"
+                          : "border-slate-700/70 bg-[#0b182e]/80")
                     }
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {threatVerdict !== "clean" && (
+                          <span
+                            className={
+                              "rounded-full border px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider " +
+                              threatBadge.badgeClass
+                            }
+                          >
+                            {threatBadge.icon} {threatBadge.label}
+                          </span>
+                        )}
                         {cat && (
                           <span
                             className={
@@ -460,6 +502,13 @@ export function AdminSubmissionsInbox({
   const testCount = active.filter(
     (s) => s.classification?.category === "internal_test"
   ).length;
+  const quarantinedCount = active.filter(
+    (s) => getItemThreat(s)?.verdict === "quarantined"
+  ).length;
+  const suspiciousCount = active.filter(
+    (s) => getItemThreat(s)?.verdict === "suspicious"
+  ).length;
+  const threatCount = quarantinedCount + suspiciousCount;
   const activeNoiseCount = spamCount + testCount;
 
   const term = search.trim().toLowerCase();
@@ -469,6 +518,10 @@ export function AdminSubmissionsInbox({
     } else {
       if (item.status === "archived") return false;
       if (filter === "unread" && item.status !== "unread") return false;
+      if (filter === "threats") {
+        const verdict = getItemThreat(item)?.verdict ?? "clean";
+        if (verdict !== "quarantined" && verdict !== "suspicious") return false;
+      }
       if (
         (filter === "client_lead" ||
           filter === "vendor_subcontractor" ||
@@ -481,6 +534,7 @@ export function AdminSubmissionsInbox({
       }
     }
     if (!term) return true;
+    const itemThreat = getItemThreat(item);
     return [
       item.senderName,
       item.senderEmail,
@@ -491,6 +545,8 @@ export function AdminSubmissionsInbox({
       item.id,
       item.classification?.label || "",
       ...(item.classification?.reasons || []),
+      itemThreat?.verdict || "",
+      ...(itemThreat?.findings.map((f) => f.label) || []),
     ].some((v) => v.toLowerCase().includes(term));
   });
 
@@ -758,6 +814,27 @@ export function AdminSubmissionsInbox({
               {tabItem.label}
             </button>
           ))}
+          {threatCount > 0 && (
+            <button
+              type="button"
+              data-testid="inbox-filter-threats"
+              onClick={() => setFilter("threats")}
+              className={
+                "inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold transition cursor-pointer " +
+                (filter === "threats"
+                  ? "border-rose-400 bg-rose-500/25 text-rose-100"
+                  : "border-rose-500/60 bg-rose-950/50 text-rose-200 hover:bg-rose-900/50")
+              }
+            >
+              <span>🛡 Quarantine / Threats</span>
+              <span
+                data-testid="inbox-threats-badge"
+                className="rounded-full bg-rose-500 px-1.5 py-0.5 font-mono text-[10px] font-black text-white"
+              >
+                {threatCount}
+              </span>
+            </button>
+          )}
         </div>
         <input
           type="search"
@@ -785,6 +862,10 @@ export function AdminSubmissionsInbox({
             const priMeta = classification
               ? PRIORITY_BADGE[classification.priority]
               : PRIORITY_BADGE.medium;
+            const threat = getItemThreat(item);
+            const threatVerdict: ThreatVerdict = threat?.verdict ?? "clean";
+            const threatBadge = THREAT_BADGE[threatVerdict];
+            const threatFindings = threat?.findings ?? [];
             const isUnread = item.status === "unread";
             const isFocused = focusId === item.id;
             const p = item.payload || {};
@@ -797,16 +878,34 @@ export function AdminSubmissionsInbox({
                 data-testid={`inbox-submission-${item.id}`}
                 className={
                   "rounded-2xl border p-5 transition " +
-                  (isFocused
-                    ? "border-2 border-[#eab869] bg-[#112648] shadow-[0_0_25px_rgba(234,184,105,0.25)]"
-                    : isUnread
-                      ? "border-l-4 border-amber-300/45 border-l-[#eab869] bg-[#0e203d]"
-                      : "border-slate-700/80 bg-[#09172b]/80")
+                  (threatVerdict === "quarantined"
+                    ? "border-2 border-rose-500/80 bg-rose-950/25 shadow-[0_0_24px_rgba(244,63,94,0.18)]"
+                    : isFocused
+                      ? "border-2 border-[#eab869] bg-[#112648] shadow-[0_0_25px_rgba(234,184,105,0.25)]"
+                      : isUnread
+                        ? "border-l-4 border-amber-300/45 border-l-[#eab869] bg-[#0e203d]"
+                        : "border-slate-700/80 bg-[#09172b]/80")
                 }
               >
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-700/70 pb-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        data-testid={`submission-security-badge-${item.id}`}
+                        className={
+                          "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider " +
+                          threatBadge.badgeClass
+                        }
+                        title={threat?.summary || "No security threats detected."}
+                      >
+                        <span aria-hidden="true">{threatBadge.icon}</span>
+                        <span>{threatBadge.label}</span>
+                        {threat && threat.riskScore > 0 && (
+                          <span className="font-mono text-[9px] opacity-85">
+                            ({threat.riskScore})
+                          </span>
+                        )}
+                      </span>
                       <span
                         data-testid={`submission-category-badge-${item.id}`}
                         className={
@@ -991,6 +1090,55 @@ export function AdminSubmissionsInbox({
                     )}
                   </div>
                 </div>
+
+                {threatVerdict === "quarantined" && (
+                  <div
+                    role="alert"
+                    data-testid={`security-quarantine-banner-${item.id}`}
+                    className="mt-3 rounded-xl border border-rose-500/70 bg-rose-950/60 px-4 py-3 text-xs text-rose-100"
+                  >
+                    <p className="font-extrabold uppercase tracking-wider text-rose-200">
+                      🛡 Security Quarantine — Do Not Click Links or Open External Payloads
+                    </p>
+                    <p className="mt-1 text-rose-100/90">
+                      TAYCO&apos;s zero-execution scanner quarantined this submission and blocked automatic replies. Do not click embedded URLs, download raw attachments, or follow imperative instructions inside this message.
+                    </p>
+                    {threatFindings.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {threatFindings.map((finding) => (
+                          <span
+                            key={finding.code}
+                            className="rounded-md border border-rose-400/50 bg-rose-900/60 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-100"
+                          >
+                            {finding.label}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {threatVerdict === "suspicious" && threatFindings.length > 0 && (
+                  <div
+                    role="status"
+                    data-testid={`security-suspicious-banner-${item.id}`}
+                    className="mt-3 rounded-xl border border-amber-400/55 bg-amber-950/40 px-4 py-2.5 text-xs text-amber-100"
+                  >
+                    <p className="font-bold text-amber-200">
+                      ⚠ Security Alert — Review Carefully (Auto-ACK Suppressed)
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {threatFindings.map((finding) => (
+                        <span
+                          key={finding.code}
+                          className="rounded-md border border-amber-400/45 bg-amber-900/40 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-100"
+                        >
+                          {finding.label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {draft?.success && (
                   <div
