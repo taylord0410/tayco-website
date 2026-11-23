@@ -21,6 +21,7 @@ export interface Rfc5322MessageInput {
   to: string | string[];
   subject: string;
   text: string;
+  html?: string;
   replyTo?: string;
   date?: Date | string;
   messageId?: string;
@@ -259,11 +260,15 @@ export function buildRfc5322Message(input: Rfc5322MessageInput): BuiltRfc5322Mes
     headerLines.push(`Reply-To: ${replyParsed.headerValue}`);
   }
 
+  const hasHtml = typeof input.html === 'string' && input.html.trim().length > 0;
+  const boundary = hasHtml ? `----=_TAYCO_ALT_${randomUUID().replaceAll('-', '')}` : '';
+
   headerLines.push(
     `Subject: ${encodeSubjectHeader(input.subject)}`,
     'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset=utf-8',
-    'Content-Transfer-Encoding: 8bit',
+    ...(hasHtml
+      ? [`Content-Type: multipart/alternative; boundary="${boundary}"`]
+      : ['Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: 8bit']),
   );
 
   if (input.headers) {
@@ -277,7 +282,26 @@ export function buildRfc5322Message(input: Rfc5322MessageInput): BuiltRfc5322Mes
   }
 
   const normalizedBody = String(input.text ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
-  const raw = `${headerLines.join('\r\n')}\r\n\r\n${normalizedBody}`;
+  let raw: string;
+  if (hasHtml) {
+    const normalizedHtml = String(input.html ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
+    const multipartBody = [
+      `--${boundary}`,
+      'Content-Type: text/plain; charset=utf-8',
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      normalizedBody,
+      `--${boundary}`,
+      'Content-Type: text/html; charset=utf-8',
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      normalizedHtml,
+      `--${boundary}--`,
+    ].join('\r\n');
+    raw = `${headerLines.join('\r\n')}\r\n\r\n${multipartBody}`;
+  } else {
+    raw = `${headerLines.join('\r\n')}\r\n\r\n${normalizedBody}`;
+  }
   return {
     messageId,
     envelopeFrom: fromParsed.address,

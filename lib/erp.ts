@@ -10,6 +10,13 @@ import { isForecastPercentage } from './financial-forecast';
 import { CLASSIFICATION_HISTORY_LIMIT, COMPLIANCE_CATEGORY_OPTIONS, parseProjectClassificationInput, type ProjectClassification } from './project-classification';
 import { listAssignableStaff, validateAssignableStaff, type Actor } from './auth';
 import { CommercialStageError, recordCommercialStage } from './commercial-stages';
+import {
+  classifyWebsiteSubmission,
+  isValidSubmissionCategory,
+  type SubmissionCategory,
+  type SubmissionClassification,
+  type SubmissionFormKind,
+} from './inbox-classifier';
 
 export type Kind = 'project' | 'lead' | 'vendor' | 'document' | 'hours' | 'invoice' | 'note' | 'change' | 'bid' | 'purchase_order' | 'compliance' | 'estimate' | 'proposal' | 'corporate_meeting' | 'followup';
 export type Data = Record<string, unknown>;
@@ -94,9 +101,16 @@ export function database() {
     CREATE TABLE IF NOT EXISTS audit(id TEXT PRIMARY KEY,tenant_id TEXT,actor_id TEXT,action TEXT,resource_id TEXT,created_at TEXT);
     CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,tenant_id TEXT,kind TEXT,payload TEXT,status TEXT DEFAULT 'pending',attempts INTEGER DEFAULT 0,next_attempt_at TEXT,created_at TEXT,last_error TEXT);
     CREATE TABLE IF NOT EXISTS legacy_archive(hash TEXT PRIMARY KEY,payload TEXT NOT NULL,imported_at TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS website_submissions(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,form_kind TEXT NOT NULL,sender_name TEXT NOT NULL,sender_email TEXT NOT NULL,sender_phone TEXT NOT NULL,company_or_type TEXT NOT NULL DEFAULT '',location TEXT NOT NULL DEFAULT '',summary TEXT NOT NULL DEFAULT '',payload_encrypted TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'unread',created_at TEXT NOT NULL,read_at TEXT,read_by TEXT);
+    CREATE TABLE IF NOT EXISTS website_submissions(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,form_kind TEXT NOT NULL,sender_name TEXT NOT NULL,sender_email TEXT NOT NULL,sender_phone TEXT NOT NULL,company_or_type TEXT NOT NULL DEFAULT '',location TEXT NOT NULL DEFAULT '',summary TEXT NOT NULL DEFAULT '',payload_encrypted TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'unread',created_at TEXT NOT NULL,read_at TEXT,read_by TEXT,category_override TEXT);
     CREATE INDEX IF NOT EXISTS idx_website_submissions_tenant ON website_submissions(tenant_id,status,created_at DESC);
+    CREATE TABLE IF NOT EXISTS website_submission_replies(id TEXT PRIMARY KEY,submission_id TEXT NOT NULL,tenant_id TEXT NOT NULL,from_email TEXT NOT NULL,to_email TEXT NOT NULL,reply_to TEXT,subject TEXT NOT NULL,body_text TEXT NOT NULL,provider_id TEXT,sent_by TEXT NOT NULL,sent_at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_website_submission_replies_sub ON website_submission_replies(submission_id,sent_at DESC);
+    CREATE TABLE IF NOT EXISTS inbound_email_dedup(tenant_id TEXT NOT NULL,message_id TEXT NOT NULL,submission_id TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(tenant_id,message_id));
     PRAGMA user_version=1;`);
+  const wsColumns = db.prepare('PRAGMA table_info(website_submissions)').all() as Array<{ name: string }>;
+  if (!wsColumns.some((col) => col.name === 'category_override')) {
+    db.exec('ALTER TABLE website_submissions ADD COLUMN category_override TEXT');
+  }
   seedErpIfNeeded(db);
   connections.set(file, db); return db;
 }
@@ -566,9 +580,23 @@ export function validateInvitationAssignments(actor:Actor, projectIds:string[], 
   if(vendorId)requireEntry(actor,vendorId,'vendor');
 }
 export function validateDocumentProject(actor:Actor,id?:string) {if(id)project(actor,id);}
+export type WebsiteSubmissionReply = {
+  id: string;
+  submissionId: string;
+  tenantId: string;
+  fromEmail: string;
+  toEmail: string;
+  replyTo: string | null;
+  subject: string;
+  bodyText: string;
+  providerId: string | null;
+  sentBy: string;
+  sentAt: string;
+};
+
 export type WebsiteSubmissionItem = {
   id: string;
-  formKind: 'estimate' | 'investor' | 'vendor';
+  formKind: SubmissionFormKind;
   senderName: string;
   senderEmail: string;
   senderPhone: string;
@@ -580,7 +608,38 @@ export type WebsiteSubmissionItem = {
   createdAt: string;
   readAt: string | null;
   readBy: string | null;
+  categoryOverride: SubmissionCategory | null;
+  classification: SubmissionClassification;
+  replies: WebsiteSubmissionReply[];
 };
+
+export type WebsiteSubmissionCategoryCounts = {
+  all: number;
+  unread: number;
+  archived: number;
+  client_lead: number;
+  vendor_subcontractor: number;
+  investor_partner: number;
+  outreach_spam: number;
+  internal_test: number;
+};
+
+export function computeWebsiteSubmissionCategoryCounts(
+  submissions: WebsiteSubmissionItem[],
+): WebsiteSubmissionCategoryCounts {
+  const active = submissions.filter((s) => s.status !== 'archived');
+  return {
+    all: active.length,
+    unread: submissions.filter((s) => s.status === 'unread').length,
+    archived: submissions.filter((s) => s.status === 'archived').length,
+    client_lead: active.filter((s) => s.classification.category === 'client_lead').length,
+    vendor_subcontractor: active.filter((s) => s.classification.category === 'vendor_subcontractor').length,
+    investor_partner: active.filter((s) => s.classification.category === 'investor_partner').length,
+    outreach_spam: active.filter((s) => s.classification.category === 'outreach_spam').length,
+    internal_test: active.filter((s) => s.classification.category === 'internal_test').length,
+  };
+}
+
 function submissionCipherKey(): Buffer {
   const secret = requiredSecret(SUBMISSION_SECRET_NAMES);
   return createHash('sha256').update(secret).digest();
@@ -604,43 +663,146 @@ function decryptSubmissionPayload(cipherText: string, key: Buffer): Record<strin
     return {};
   }
 }
-export function listWebsiteSubmissions(actor: Actor): WebsiteSubmissionItem[] {
-  if (actor.role !== 'admin') throw new ErpError(403, 'Only an administrator can view website form submissions.');
-  const cipherKey = submissionCipherKey();
-  const db = database();
-  type SubRow = {
-    id: string;
-    form_kind: string;
-    sender_name: string;
-    sender_email: string;
-    sender_phone: string;
-    company_or_type: string;
-    location: string;
-    summary: string;
-    payload_encrypted: string;
-    status: string;
-    created_at: string;
-    read_at: string | null;
-    read_by: string | null;
+
+type WebsiteSubmissionRow = {
+  id: string;
+  form_kind: string;
+  sender_name: string;
+  sender_email: string;
+  sender_phone: string;
+  company_or_type: string;
+  location: string;
+  summary: string;
+  payload_encrypted: string;
+  status: string;
+  created_at: string;
+  read_at: string | null;
+  read_by: string | null;
+  category_override: string | null;
+};
+
+type WebsiteSubmissionReplyRow = {
+  id: string;
+  submission_id: string;
+  tenant_id: string;
+  from_email: string;
+  to_email: string;
+  reply_to: string | null;
+  subject: string;
+  body_text: string;
+  provider_id: string | null;
+  sent_by: string;
+  sent_at: string;
+};
+
+function parseFormKind(raw: string): SubmissionFormKind {
+  if (raw === 'investor' || raw === 'vendor' || raw === 'contact' || raw === 'email') return raw;
+  return 'estimate';
+}
+
+function mapReplyRow(row: WebsiteSubmissionReplyRow): WebsiteSubmissionReply {
+  return {
+    id: row.id,
+    submissionId: row.submission_id,
+    tenantId: row.tenant_id,
+    fromEmail: row.from_email,
+    toEmail: row.to_email,
+    replyTo: row.reply_to,
+    subject: row.subject,
+    bodyText: row.body_text,
+    providerId: row.provider_id,
+    sentBy: row.sent_by,
+    sentAt: row.sent_at,
   };
-  const rows = db.prepare('SELECT id,form_kind,sender_name,sender_email,sender_phone,company_or_type,location,summary,payload_encrypted,status,created_at,read_at,read_by FROM website_submissions WHERE tenant_id=? ORDER BY created_at DESC LIMIT 200').all(actor.tenantId) as SubRow[];
-  return rows.map((r) => ({
+}
+
+function hydrateWebsiteSubmissionRow(
+  r: WebsiteSubmissionRow,
+  cipherKey: Buffer,
+  replies: WebsiteSubmissionReply[],
+): WebsiteSubmissionItem {
+  const formKind = parseFormKind(r.form_kind);
+  const payload = decryptSubmissionPayload(r.payload_encrypted, cipherKey);
+  const categoryOverride = isValidSubmissionCategory(r.category_override) ? r.category_override : null;
+  const classification = classifyWebsiteSubmission({
     id: r.id,
-    formKind: (r.form_kind === 'investor' || r.form_kind === 'vendor' ? r.form_kind : 'estimate') as 'estimate' | 'investor' | 'vendor',
+    formKind,
     senderName: r.sender_name,
     senderEmail: r.sender_email,
     senderPhone: r.sender_phone,
     companyOrType: r.company_or_type,
     location: r.location,
     summary: r.summary,
-    payload: decryptSubmissionPayload(r.payload_encrypted, cipherKey),
+    payload,
+    categoryOverride,
+  });
+  return {
+    id: r.id,
+    formKind,
+    senderName: r.sender_name,
+    senderEmail: r.sender_email,
+    senderPhone: r.sender_phone,
+    companyOrType: r.company_or_type,
+    location: r.location,
+    summary: r.summary,
+    payload,
     status: (r.status === 'read' || r.status === 'archived' ? r.status : 'unread') as 'unread' | 'read' | 'archived',
     createdAt: r.created_at,
     readAt: r.read_at,
     readBy: r.read_by,
-  }));
+    categoryOverride,
+    classification,
+    replies,
+  };
 }
-export function updateWebsiteSubmissionStatus(actor: Actor, input: { action: 'mark_read' | 'mark_unread' | 'archive' | 'mark_all_read'; id?: string }): WebsiteSubmissionItem[] {
+
+export function listWebsiteSubmissions(actor: Actor): WebsiteSubmissionItem[] {
+  if (actor.role !== 'admin') throw new ErpError(403, 'Only an administrator can view website form submissions.');
+  const cipherKey = submissionCipherKey();
+  const db = database();
+  const rows = db
+    .prepare(
+      'SELECT id,form_kind,sender_name,sender_email,sender_phone,company_or_type,location,summary,payload_encrypted,status,created_at,read_at,read_by,category_override FROM website_submissions WHERE tenant_id=? ORDER BY created_at DESC LIMIT 200',
+    )
+    .all(actor.tenantId) as WebsiteSubmissionRow[];
+  const replyRows = db
+    .prepare(
+      'SELECT id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at FROM website_submission_replies WHERE tenant_id=? ORDER BY sent_at ASC',
+    )
+    .all(actor.tenantId) as WebsiteSubmissionReplyRow[];
+  const repliesBySub = new Map<string, WebsiteSubmissionReply[]>();
+  for (const row of replyRows) {
+    const mapped = mapReplyRow(row);
+    const list = repliesBySub.get(mapped.submissionId);
+    if (list) list.push(mapped);
+    else repliesBySub.set(mapped.submissionId, [mapped]);
+  }
+  return rows.map((r) => hydrateWebsiteSubmissionRow(r, cipherKey, repliesBySub.get(r.id) ?? []));
+}
+
+export function getWebsiteSubmissionById(actor: Actor, id: string): WebsiteSubmissionItem | null {
+  if (actor.role !== 'admin') throw new ErpError(403, 'Only an administrator can view website form submissions.');
+  const subId = text(id, 'submission reference', 100);
+  const cipherKey = submissionCipherKey();
+  const db = database();
+  const row = db
+    .prepare(
+      'SELECT id,form_kind,sender_name,sender_email,sender_phone,company_or_type,location,summary,payload_encrypted,status,created_at,read_at,read_by,category_override FROM website_submissions WHERE id=? AND tenant_id=?',
+    )
+    .get(subId, actor.tenantId) as WebsiteSubmissionRow | undefined;
+  if (!row) return null;
+  const replyRows = db
+    .prepare(
+      'SELECT id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at FROM website_submission_replies WHERE submission_id=? AND tenant_id=? ORDER BY sent_at ASC',
+    )
+    .all(subId, actor.tenantId) as WebsiteSubmissionReplyRow[];
+  return hydrateWebsiteSubmissionRow(row, cipherKey, replyRows.map(mapReplyRow));
+}
+
+export function updateWebsiteSubmissionStatus(
+  actor: Actor,
+  input: { action: 'mark_read' | 'mark_unread' | 'archive' | 'restore' | 'mark_all_read'; id?: string },
+): WebsiteSubmissionItem[] {
   if (actor.role !== 'admin') throw new ErpError(403, 'Only an administrator can manage website form submissions.');
   const now = new Date().toISOString();
   return transact(() => {
@@ -650,7 +812,12 @@ export function updateWebsiteSubmissionStatus(actor: Actor, input: { action: 'ma
       audit(actor, 'mark_all_submissions_read', actor.tenantId);
     } else {
       const subId = text(input.id, 'submission reference', 100);
-      const nextStatus = input.action === 'mark_unread' ? 'unread' : input.action === 'archive' ? 'archived' : 'read';
+      const nextStatus =
+        input.action === 'mark_unread'
+          ? 'unread'
+          : input.action === 'archive'
+            ? 'archived'
+            : 'read';
       const changed = db.prepare('UPDATE website_submissions SET status=?, read_at=?, read_by=? WHERE id=? AND tenant_id=?').run(
         nextStatus,
         nextStatus === 'unread' ? null : now,
@@ -662,6 +829,236 @@ export function updateWebsiteSubmissionStatus(actor: Actor, input: { action: 'ma
       audit(actor, `submission_${input.action}`, subId);
     }
     return listWebsiteSubmissions(actor);
+  });
+}
+
+export function recordWebsiteSubmissionReply(
+  actor: Actor,
+  input: {
+    submissionId: string;
+    fromEmail: string;
+    toEmail: string;
+    replyTo?: string | null;
+    subject: string;
+    bodyText: string;
+    providerId?: string | null;
+  },
+): WebsiteSubmissionReply {
+  if (actor.role !== 'admin') throw new ErpError(403, 'Only an administrator can reply to website submissions.');
+  const submissionId = text(input.submissionId, 'submission reference', 100);
+  const fromEmail = text(input.fromEmail, 'sender email', 254);
+  const toEmail = text(input.toEmail, 'recipient email', 254);
+  const replyTo = input.replyTo ? text(input.replyTo, 'reply-to email', 254, false) || null : null;
+  const subject = text(input.subject, 'reply subject', 300);
+  const bodyText = text(input.bodyText, 'reply body', 20_000);
+  const providerId = input.providerId ? String(input.providerId).trim().slice(0, 256) : null;
+  const now = new Date().toISOString();
+  const sentBy = actor.email || actor.id;
+
+  return transact(() => {
+    const db = database();
+    const existing = db
+      .prepare('SELECT id,status FROM website_submissions WHERE id=? AND tenant_id=?')
+      .get(submissionId, actor.tenantId) as { id: string; status: string } | undefined;
+    if (!existing) throw new ErpError(404, 'Submission not found.');
+
+    const id = randomUUID();
+    db.prepare(
+      'INSERT INTO website_submission_replies(id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    ).run(id, submissionId, actor.tenantId, fromEmail, toEmail, replyTo, subject, bodyText, providerId, sentBy, now);
+
+    if (existing.status === 'unread') {
+      db.prepare("UPDATE website_submissions SET status='read', read_at=?, read_by=? WHERE id=? AND tenant_id=?").run(
+        now,
+        sentBy,
+        submissionId,
+        actor.tenantId,
+      );
+    }
+
+    audit(actor, 'submission_reply', submissionId);
+    return {
+      id,
+      submissionId,
+      tenantId: actor.tenantId,
+      fromEmail,
+      toEmail,
+      replyTo,
+      subject,
+      bodyText,
+      providerId,
+      sentBy,
+      sentAt: now,
+    };
+  });
+}
+
+export function overrideWebsiteSubmissionCategory(
+  actor: Actor,
+  id: string,
+  category: SubmissionCategory | null,
+): WebsiteSubmissionItem {
+  if (actor.role !== 'admin') throw new ErpError(403, 'Only an administrator can reclassify website submissions.');
+  const subId = text(id, 'submission reference', 100);
+  if (category !== null && !isValidSubmissionCategory(category)) {
+    throw new ErpError(422, 'Invalid submission category.');
+  }
+  return transact(() => {
+    const db = database();
+    const changed = db
+      .prepare('UPDATE website_submissions SET category_override=? WHERE id=? AND tenant_id=?')
+      .run(category, subId, actor.tenantId);
+    if (changed.changes !== 1) throw new ErpError(404, 'Submission not found.');
+    audit(actor, category ? `submission_reclassify_${category}` : 'submission_reclassify_auto', subId);
+    return getWebsiteSubmissionById(actor, subId)!;
+  });
+}
+
+export function archiveSpamWebsiteSubmissions(actor: Actor): { archivedCount: number; archivedIds: string[] } {
+  if (actor.role !== 'admin') throw new ErpError(403, 'Only an administrator can archive website submissions.');
+  const now = new Date().toISOString();
+  const actorLabel = actor.email || actor.id;
+  return transact(() => {
+    const db = database();
+    const all = listWebsiteSubmissions(actor);
+    const targets = all.filter(
+      (item) =>
+        item.status !== 'archived' &&
+        (item.classification.category === 'outreach_spam' || item.classification.category === 'internal_test'),
+    );
+    const updateStmt = db.prepare(
+      "UPDATE website_submissions SET status='archived', read_at=COALESCE(read_at,?), read_by=COALESCE(read_by,?) WHERE id=? AND tenant_id=?",
+    );
+    const archivedIds: string[] = [];
+    for (const item of targets) {
+      updateStmt.run(now, actorLabel, item.id, actor.tenantId);
+      audit(actor, 'submission_archive_spam', item.id);
+      archivedIds.push(item.id);
+    }
+    return { archivedCount: archivedIds.length, archivedIds };
+  });
+}
+
+function parseMailboxFrom(rawFrom: string, fallbackName?: string): { name: string; email: string } {
+  const cleaned = rawFrom.trim();
+  const match = cleaned.match(/^(.*)<([^<>]+)>$/);
+  const email = (match ? match[2] : cleaned).trim().toLowerCase();
+  if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) || email.length > 254) {
+    throw new ErpError(422, 'Invalid sender email address.');
+  }
+  const parsedDisplay = match ? match[1].trim().replace(/^["']|["']$/g, '') : '';
+  const name = (fallbackName?.trim() || parsedDisplay || email.split('@')[0] || 'Email Sender').slice(0, 160);
+  return { name, email };
+}
+
+function stripHtmlFallback(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function ingestInboundWebsiteEmail(input: {
+  from: string;
+  fromName?: string;
+  to: string;
+  subject: string;
+  text?: string;
+  html?: string;
+  messageId?: string;
+  receivedAt?: string;
+  tenantId?: string;
+}): WebsiteSubmissionItem & { deduplicated: boolean } {
+  const cipherKey = submissionCipherKey();
+  const tenantId = input.tenantId || process.env.TAYCO_PUBLIC_TENANT_ID || 'tayco_llc';
+  const { name: senderName, email: senderEmail } = parseMailboxFrom(text(input.from, 'sender address', 320), input.fromName);
+  const toMailbox = text(input.to, 'recipient mailbox', 320);
+  const subject = (typeof input.subject === 'string' && input.subject.trim() ? input.subject.trim() : '(No subject)').slice(0, 300);
+  const rawText = typeof input.text === 'string' ? input.text.trim() : '';
+  const rawHtml = typeof input.html === 'string' ? input.html.trim() : '';
+  const bodySummary = (rawText || (rawHtml ? stripHtmlFallback(rawHtml) : '')).slice(0, 10_000);
+  const messageId = typeof input.messageId === 'string' && input.messageId.trim() ? input.messageId.trim().slice(0, 256) : '';
+  const parsedDate = input.receivedAt ? new Date(input.receivedAt) : null;
+  const createdAt =
+    parsedDate && Number.isFinite(parsedDate.getTime()) ? parsedDate.toISOString() : new Date().toISOString();
+
+  return transact(() => {
+    const db = database();
+    if (messageId) {
+      const dup = db
+        .prepare('SELECT submission_id FROM inbound_email_dedup WHERE tenant_id=? AND message_id=?')
+        .get(tenantId, messageId) as { submission_id: string } | undefined;
+      if (dup) {
+        const existingRow = db
+          .prepare(
+            'SELECT id,form_kind,sender_name,sender_email,sender_phone,company_or_type,location,summary,payload_encrypted,status,created_at,read_at,read_by,category_override FROM website_submissions WHERE id=? AND tenant_id=?',
+          )
+          .get(dup.submission_id, tenantId) as WebsiteSubmissionRow | undefined;
+        if (existingRow) {
+          const replyRows = db
+            .prepare(
+              'SELECT id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at FROM website_submission_replies WHERE submission_id=? AND tenant_id=? ORDER BY sent_at ASC',
+            )
+            .all(existingRow.id, tenantId) as WebsiteSubmissionReplyRow[];
+          return {
+            ...hydrateWebsiteSubmissionRow(existingRow, cipherKey, replyRows.map(mapReplyRow)),
+            deduplicated: true,
+          };
+        }
+      }
+    }
+
+    const id = randomUUID();
+    const payload: Record<string, unknown> = {
+      source: 'inbound_email',
+      from: input.from.trim(),
+      fromName: senderName,
+      email: senderEmail,
+      to: toMailbox,
+      subject,
+      text: rawText,
+      ...(rawHtml ? { html: rawHtml.slice(0, 50_000) } : {}),
+      ...(messageId ? { message_id: messageId, messageId } : {}),
+      receivedAt: createdAt,
+    };
+
+    const encrypted = encryptSubmissionPayload(payload);
+    db.prepare(
+      'INSERT INTO website_submissions(id,tenant_id,form_kind,sender_name,sender_email,sender_phone,company_or_type,location,summary,payload_encrypted,status,created_at,read_at,read_by,category_override) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL)',
+    ).run(id, tenantId, 'email', senderName, senderEmail, '', subject, toMailbox, bodySummary, encrypted, 'unread', createdAt);
+
+    if (messageId) {
+      db.prepare('INSERT OR REPLACE INTO inbound_email_dedup(tenant_id,message_id,submission_id,created_at) VALUES(?,?,?,?)').run(
+        tenantId,
+        messageId,
+        id,
+        createdAt,
+      );
+    }
+
+    const row: WebsiteSubmissionRow = {
+      id,
+      form_kind: 'email',
+      sender_name: senderName,
+      sender_email: senderEmail,
+      sender_phone: '',
+      company_or_type: subject,
+      location: toMailbox,
+      summary: bodySummary,
+      payload_encrypted: encrypted,
+      status: 'unread',
+      created_at: createdAt,
+      read_at: null,
+      read_by: null,
+      category_override: null,
+    };
+
+    return {
+      ...hydrateWebsiteSubmissionRow(row, cipherKey, []),
+      deduplicated: false,
+    };
   });
 }
 export function submitWebsite(kind:'estimate'|'investor'|'vendor',payload:Record<string,unknown>,key:string,rateNow?:number) {

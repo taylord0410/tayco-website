@@ -2,7 +2,7 @@ import { resolveReferenceImages } from '@/lib/reference-images';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { ErpError, submitWebsite } from '@/lib/erp';
-import { dispatchPendingNotificationsInline } from '@/lib/notifications';
+import { dispatchPendingNotificationsInline, sendSubmissionAutoAck } from '@/lib/notifications';
 import { notifyTayConnectLead } from '@/lib/connect-bridge';
 export async function readJson(request:Request):Promise<Record<string,unknown>> {
  if(!request.headers.get('content-type')?.startsWith('application/json'))throw new ErpError(415,'Send this request as JSON.');
@@ -123,7 +123,55 @@ export async function receive(request:NextRequest,kind:'estimate'|'investor'|'ve
     projectLocation: typeof payload.projectLocation === 'string' ? payload.projectLocation : (typeof payload.stateServed === 'string' ? payload.stateServed : undefined),
     projectDetails: typeof payload.projectDetails === 'string' ? payload.projectDetails : (typeof payload.notes === 'string' ? payload.notes : (typeof payload.workNeeded === 'string' ? payload.workNeeded : undefined)),
   });
-  const notificationStatus = await dispatchPendingNotificationsInline();
+  const [notifyOutcome] = await Promise.allSettled([
+    dispatchPendingNotificationsInline(),
+    typeof payload.email === 'string' && payload.email
+      ? sendSubmissionAutoAck({
+          id: entry.id,
+          formKind: kind,
+          senderName: leadName,
+          senderEmail: payload.email,
+          senderPhone: typeof payload.phone === 'string' ? payload.phone : undefined,
+          companyOrType:
+            typeof payload.businessName === 'string'
+              ? payload.businessName
+              : typeof payload.company === 'string'
+                ? payload.company
+                : typeof payload.projectType === 'string'
+                  ? payload.projectType
+                  : typeof payload.propertyType === 'string'
+                    ? payload.propertyType
+                    : undefined,
+          location:
+            typeof payload.projectLocation === 'string'
+              ? payload.projectLocation
+              : typeof payload.citiesServed === 'string'
+                ? payload.citiesServed
+                : typeof payload.stateServed === 'string'
+                  ? payload.stateServed
+                  : typeof payload.states === 'string'
+                    ? payload.states
+                    : undefined,
+          summary:
+            typeof payload.projectDetails === 'string'
+              ? payload.projectDetails
+              : typeof payload.notes === 'string'
+                ? payload.notes
+                : typeof payload.workNeeded === 'string'
+                  ? payload.workNeeded
+                  : typeof payload.trades === 'string'
+                    ? payload.trades
+                    : undefined,
+          payload,
+        }).catch((err) => {
+          console.error('TAYCO auto-ack unexpected error', {
+            referenceId: entry.id,
+            error: err instanceof Error ? err.message : 'unknown',
+          });
+        })
+      : Promise.resolve(),
+  ]);
+  const notificationStatus = notifyOutcome.status === 'fulfilled' ? notifyOutcome.value : 'pending';
   return NextResponse.json({success:true,referenceId:entry.id,notificationStatus},{status:201,headers:{'Cache-Control':'no-store'}});
  }catch(error){if(error instanceof ErpError)return NextResponse.json({success:false,error:error.message},{status:error.status});console.error('TAYCO submission failed',{type:error instanceof Error?error.name:'unknown'});return NextResponse.json({success:false,error:'Your request could not be saved. Please retry or contact TAYCO directly.'},{status:503});}
 }

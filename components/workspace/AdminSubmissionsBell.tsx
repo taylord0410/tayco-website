@@ -4,6 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { referencesFromPayload } from "@/lib/reference-images";
 import { AdminReferenceImages } from "@/components/EstimateReferences";
 import type { WebsiteSubmissionItem } from "@/lib/erp";
+import {
+  CATEGORY_LABELS,
+  SUBMISSION_CATEGORIES,
+  type SubmissionCategory,
+  type SubmissionPriority,
+} from "@/lib/inbox-classifier";
 
 const FORM_BADGE: Record<
   WebsiteSubmissionItem["formKind"],
@@ -24,6 +30,84 @@ const FORM_BADGE: Record<
     badgeClass: "border-emerald-300/45 bg-emerald-400/15 text-emerald-200",
     route: "/vendor-application",
   },
+  contact: {
+    label: "Website Contact",
+    badgeClass: "border-indigo-300/45 bg-indigo-400/15 text-indigo-200",
+    route: "/contact",
+  },
+  email: {
+    label: "Inbound Email",
+    badgeClass: "border-violet-300/45 bg-violet-400/15 text-violet-200",
+    route: "mail",
+  },
+};
+
+const CATEGORY_BADGE: Record<
+  SubmissionCategory,
+  { label: string; shortLabel: string; badgeClass: string }
+> = {
+  client_lead: {
+    label: "Client Lead",
+    shortLabel: "Client",
+    badgeClass: "border-amber-300/60 bg-amber-400/20 text-amber-100",
+  },
+  vendor_subcontractor: {
+    label: "Vendor / Subcontractor",
+    shortLabel: "Vendor",
+    badgeClass: "border-emerald-300/60 bg-emerald-400/20 text-emerald-100",
+  },
+  investor_partner: {
+    label: "Investor / Partner",
+    shortLabel: "Investor",
+    badgeClass: "border-sky-300/60 bg-sky-400/20 text-sky-100",
+  },
+  outreach_spam: {
+    label: "Outreach / Spam",
+    shortLabel: "Spam",
+    badgeClass: "border-rose-400/60 bg-rose-500/20 text-rose-200",
+  },
+  internal_test: {
+    label: "Internal Test",
+    shortLabel: "Test",
+    badgeClass: "border-slate-400/50 bg-slate-600/30 text-slate-200",
+  },
+};
+
+const PRIORITY_BADGE: Record<
+  SubmissionPriority,
+  { label: string; badgeClass: string }
+> = {
+  high: {
+    label: "HIGH",
+    badgeClass: "border-rose-400/60 bg-rose-500/25 text-rose-100",
+  },
+  medium: {
+    label: "MED",
+    badgeClass: "border-amber-300/45 bg-amber-400/15 text-amber-200",
+  },
+  low: {
+    label: "LOW",
+    badgeClass: "border-slate-600 bg-slate-800/80 text-slate-400",
+  },
+};
+
+type InboxFilter =
+  | "all"
+  | "client_lead"
+  | "vendor_subcontractor"
+  | "investor_partner"
+  | "outreach_spam"
+  | "internal_test"
+  | "unread"
+  | "archived";
+
+type ReplyDraftState = {
+  open: boolean;
+  subject: string;
+  body: string;
+  sending: boolean;
+  error: string | null;
+  success: string | null;
 };
 
 function formatTime(iso: string) {
@@ -86,7 +170,7 @@ export function AdminSubmissionsBell({
     setBusyId(id || action);
     try {
       const res = await fetch("/api/admin/submissions", {
-        method: "POST",
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, id }),
       });
@@ -165,13 +249,13 @@ export function AdminSubmissionsBell({
           data-testid="admin-notifications-popover"
           role="dialog"
           aria-label="Website form notifications"
-          className="absolute left-0 z-50 mt-2.5 w-[360px] max-w-[92vw] sm:w-[430px] rounded-2xl border border-[#eab869]/45 bg-[#081528] p-4 shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
+          className="absolute left-0 z-50 mt-2.5 w-[360px] max-w-[92vw] sm:w-[440px] rounded-2xl border border-[#eab869]/45 bg-[#081528] p-4 shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/80 pb-3">
             <div>
               <div className="flex items-center gap-2">
                 <p className="text-xs font-extrabold uppercase tracking-wider text-[#eab869]">
-                  Website Form Inbox
+                  Unified Admin Inbox
                 </p>
                 <span className="rounded-full border border-emerald-400/35 bg-emerald-400/10 px-2 py-0.5 font-mono text-[9px] font-bold text-emerald-300">
                   AES-256-GCM
@@ -179,8 +263,8 @@ export function AdminSubmissionsBell({
               </div>
               <p className="mt-0.5 text-[11px] text-slate-300">
                 {unreadCount > 0
-                  ? `You have ${unreadCount} new form submission${unreadCount === 1 ? "" : "s"} waiting for review.`
-                  : "All website form submissions have been reviewed."}
+                  ? `You have ${unreadCount} new message${unreadCount === 1 ? "" : "s"} waiting for review.`
+                  : "All inbox submissions have been reviewed."}
               </p>
             </div>
             {unreadCount > 0 && (
@@ -198,15 +282,21 @@ export function AdminSubmissionsBell({
           <div className="mt-3 max-h-[360px] space-y-2.5 overflow-y-auto pr-1">
             {recent.length === 0 ? (
               <p className="rounded-xl border border-dashed border-slate-700 bg-[#0b1b33]/60 px-4 py-6 text-center text-xs text-slate-400">
-                No website form messages received yet. Submissions from{" "}
+                No website form or email messages received yet. Submissions from{" "}
                 <code className="text-amber-200">/estimate</code>,{" "}
-                <code className="text-amber-200">/investor</code> and{" "}
-                <code className="text-amber-200">/vendor-application</code>{" "}
-                appear here immediately.
+                <code className="text-amber-200">/investor</code>,{" "}
+                <code className="text-amber-200">/vendor-application</code> and
+                inbound TAYCO email appear here immediately.
               </p>
             ) : (
               recent.map((item) => {
                 const meta = FORM_BADGE[item.formKind] || FORM_BADGE.estimate;
+                const cat = item.classification?.category
+                  ? CATEGORY_BADGE[item.classification.category]
+                  : null;
+                const pri = item.classification?.priority
+                  ? PRIORITY_BADGE[item.classification.priority]
+                  : null;
                 const isUnread = item.status === "unread";
                 return (
                   <article
@@ -221,6 +311,26 @@ export function AdminSubmissionsBell({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {cat && (
+                          <span
+                            className={
+                              "rounded-full border px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider " +
+                              cat.badgeClass
+                            }
+                          >
+                            {cat.shortLabel}
+                          </span>
+                        )}
+                        {pri && item.classification?.priority === "high" && (
+                          <span
+                            className={
+                              "rounded-full border px-1.5 py-0.5 font-mono text-[9px] font-black uppercase " +
+                              pri.badgeClass
+                            }
+                          >
+                            {pri.label}
+                          </span>
+                        )}
                         <span
                           className={
                             "rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider " +
@@ -254,9 +364,13 @@ export function AdminSubmissionsBell({
                       {item.senderPhone ? ` · ${item.senderPhone}` : ""}
                       {item.location ? ` · ${item.location}` : ""}
                     </p>
-                    {referencesFromPayload(item.payload).length > 0 && <p className="mt-2 text-xs text-amber-200">{referencesFromPayload(item.payload).length} image references attached</p>}
+                    {referencesFromPayload(item.payload).length > 0 && (
+                      <p className="mt-2 text-xs text-amber-200">
+                        {referencesFromPayload(item.payload).length} image references attached
+                      </p>
+                    )}
 
-                {item.summary && (
+                    {item.summary && (
                       <p className="mt-1.5 line-clamp-2 text-xs text-slate-300/90">
                         {item.summary}
                       </p>
@@ -272,7 +386,7 @@ export function AdminSubmissionsBell({
                         }}
                         className="text-[11px] font-bold text-[#eab869] hover:underline cursor-pointer"
                       >
-                        Open full submission →
+                        Open &amp; reply →
                       </button>
                       {isUnread && (
                         <button
@@ -304,7 +418,7 @@ export function AdminSubmissionsBell({
               }}
               className="rounded-xl bg-[#eab869] px-3.5 py-2 text-xs font-extrabold text-[#070e1a] hover:bg-amber-200 cursor-pointer"
             >
-              View All Form Messages ({submissions.length}) →
+              View All Inbox Messages ({submissions.length}) →
             </button>
           </div>
         </div>
@@ -322,22 +436,31 @@ export function AdminSubmissionsInbox({
   focusId?: string | null;
   onUpdated: (next: WebsiteSubmissionItem[]) => void;
 }) {
-  const [filter, setFilter] = useState<
-    "all" | "unread" | "estimate" | "investor" | "vendor" | "archived"
-  >("all");
+  const [filter, setFilter] = useState<InboxFilter>("all");
   const [search, setSearch] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [bannerMessage, setBannerMessage] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, ReplyDraftState>>({});
 
+  const active = submissions.filter((s) => s.status !== "archived");
   const unreadCount = submissions.filter((s) => s.status === "unread").length;
-  const estimateCount = submissions.filter(
-    (s) => s.formKind === "estimate" && s.status !== "archived"
+  const archivedCount = submissions.filter((s) => s.status === "archived").length;
+  const clientCount = active.filter(
+    (s) => s.classification?.category === "client_lead"
   ).length;
-  const investorCount = submissions.filter(
-    (s) => s.formKind === "investor" && s.status !== "archived"
+  const vendorCount = active.filter(
+    (s) => s.classification?.category === "vendor_subcontractor"
   ).length;
-  const vendorCount = submissions.filter(
-    (s) => s.formKind === "vendor" && s.status !== "archived"
+  const investorCount = active.filter(
+    (s) => s.classification?.category === "investor_partner"
   ).length;
+  const spamCount = active.filter(
+    (s) => s.classification?.category === "outreach_spam"
+  ).length;
+  const testCount = active.filter(
+    (s) => s.classification?.category === "internal_test"
+  ).length;
+  const activeNoiseCount = spamCount + testCount;
 
   const term = search.trim().toLowerCase();
   const visible = submissions.filter((item) => {
@@ -347,10 +470,12 @@ export function AdminSubmissionsInbox({
       if (item.status === "archived") return false;
       if (filter === "unread" && item.status !== "unread") return false;
       if (
-        (filter === "estimate" ||
-          filter === "investor" ||
-          filter === "vendor") &&
-        item.formKind !== filter
+        (filter === "client_lead" ||
+          filter === "vendor_subcontractor" ||
+          filter === "investor_partner" ||
+          filter === "outreach_spam" ||
+          filter === "internal_test") &&
+        item.classification?.category !== filter
       ) {
         return false;
       }
@@ -364,28 +489,133 @@ export function AdminSubmissionsInbox({
       item.location,
       item.summary,
       item.id,
+      item.classification?.label || "",
+      ...(item.classification?.reasons || []),
     ].some((v) => v.toLowerCase().includes(term));
   });
 
-  async function mutateStatus(
-    action: "mark_read" | "mark_unread" | "archive" | "mark_all_read",
-    id?: string
-  ) {
-    setBusyId(id || action);
+  async function patchSubmission(payload: Record<string, unknown>, busyKey: string) {
+    setBusyId(busyKey);
+    setBannerMessage(null);
     try {
       const res = await fetch("/api/admin/submissions", {
-        method: "POST",
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, id }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (res.ok && Array.isArray(data.websiteSubmissions)) {
         onUpdated(data.websiteSubmissions);
+        if (payload.action === "archive_spam" && typeof data.archivedCount === "number") {
+          setBannerMessage(
+            `Archived ${data.archivedCount} spam / internal test item${data.archivedCount === 1 ? "" : "s"}.`
+          );
+        }
       }
     } catch {
       // Preserve existing state on network hiccup
     } finally {
       setBusyId(null);
+    }
+  }
+
+  function toggleComposer(item: WebsiteSubmissionItem) {
+    setDrafts((prev) => {
+      const existing = prev[item.id];
+      if (existing) {
+        return {
+          ...prev,
+          [item.id]: { ...existing, open: !existing.open, error: null },
+        };
+      }
+      return {
+        ...prev,
+        [item.id]: {
+          open: true,
+          subject:
+            item.classification?.suggestedReply?.subject ||
+            `TAYCO Response (${item.id.slice(0, 8).toUpperCase()})`,
+          body: item.classification?.suggestedReply?.body || "",
+          sending: false,
+          error: null,
+          success: null,
+        },
+      };
+    });
+  }
+
+  function updateDraftField(id: string, field: "subject" | "body", value: string) {
+    setDrafts((prev) => {
+      const current = prev[id];
+      if (!current) return prev;
+      return {
+        ...prev,
+        [id]: { ...current, [field]: value, error: null },
+      };
+    });
+  }
+
+  async function sendReply(item: WebsiteSubmissionItem) {
+    const draft = drafts[item.id];
+    if (!draft) return;
+    if (!draft.subject.trim() || !draft.body.trim()) {
+      setDrafts((prev) => ({
+        ...prev,
+        [item.id]: { ...draft, error: "Subject and message body are required." },
+      }));
+      return;
+    }
+
+    setDrafts((prev) => ({
+      ...prev,
+      [item.id]: { ...draft, sending: true, error: null, success: null },
+    }));
+
+    try {
+      const res = await fetch("/api/admin/submissions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: item.id,
+          subject: draft.subject.trim(),
+          body: draft.body.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setDrafts((prev) => ({
+          ...prev,
+          [item.id]: {
+            ...draft,
+            sending: false,
+            error: data.error || "Unable to send reply email.",
+          },
+        }));
+        return;
+      }
+      if (Array.isArray(data.websiteSubmissions)) {
+        onUpdated(data.websiteSubmissions);
+      }
+      setDrafts((prev) => ({
+        ...prev,
+        [item.id]: {
+          open: false,
+          subject: item.classification?.suggestedReply?.subject || draft.subject,
+          body: item.classification?.suggestedReply?.body || "",
+          sending: false,
+          error: null,
+          success: `Reply sent to ${item.senderEmail} via TAYCO Mail.`,
+        },
+      }));
+    } catch {
+      setDrafts((prev) => ({
+        ...prev,
+        [item.id]: {
+          ...draft,
+          sending: false,
+          error: "Network error while sending reply.",
+        },
+      }));
     }
   }
 
@@ -398,39 +628,64 @@ export function AdminSubmissionsInbox({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full border border-[#eab869]/45 bg-[#eab869]/15 px-3 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[#eab869]">
-              Admin-Only Secure Inbox
+              Admin-Only Classified Inbox
             </span>
             <span className="rounded-full border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
-              🔒 SQLite WAL + AES-256-GCM Encrypted Payload
+              🔒 SQLite WAL + AES-256-GCM + Stalwart Direct Reply
             </span>
           </div>
           <h3 className="mt-2 text-xl font-black text-white">
-            Website Form Submissions &amp; Direct Inquiries
+            Website Form Submissions &amp; Unified Email Inbox
           </h3>
           <p className="mt-1 text-xs text-slate-300">
-            Every estimate request (<code className="text-amber-200">/estimate</code>),
-            investor inquiry (<code className="text-amber-200">/investor</code>) and
-            trade partner application (
-            <code className="text-amber-200">/vendor-application</code>) is
-            encrypted at rest and visible exclusively to Administrator accounts.
+            Automatically classifies leads, trade partners, investors, cold outreach spam, and internal tests across{" "}
+            <code className="text-amber-200">/estimate</code>,{" "}
+            <code className="text-amber-200">/investor</code>,{" "}
+            <code className="text-amber-200">/vendor-application</code>, and inbound TAYCO email. Reply directly from the portal with full audit history.
           </p>
         </div>
-        {unreadCount > 0 && (
-          <button
-            type="button"
-            disabled={busyId === "mark_all_read"}
-            onClick={() => void mutateStatus("mark_all_read")}
-            className="rounded-xl bg-[#eab869] px-4 py-2.5 text-xs font-extrabold text-[#070e1a] hover:bg-amber-200 disabled:opacity-50 cursor-pointer"
-          >
-            {busyId === "mark_all_read"
-              ? "Updating…"
-              : `Mark all ${unreadCount} unread as read`}
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {activeNoiseCount > 0 && (
+            <button
+              type="button"
+              data-testid="admin-archive-spam-btn"
+              disabled={busyId === "archive_spam"}
+              onClick={() => void patchSubmission({ action: "archive_spam" }, "archive_spam")}
+              className="rounded-xl border border-rose-400/50 bg-rose-500/15 px-4 py-2.5 text-xs font-extrabold text-rose-100 hover:bg-rose-500/25 disabled:opacity-50 cursor-pointer"
+            >
+              {busyId === "archive_spam"
+                ? "Archiving…"
+                : `Archive Spam (${activeNoiseCount})`}
+            </button>
+          )}
+          {unreadCount > 0 && (
+            <button
+              type="button"
+              disabled={busyId === "mark_all_read"}
+              onClick={() =>
+                void patchSubmission({ action: "mark_all_read" }, "mark_all_read")
+              }
+              className="rounded-xl bg-[#eab869] px-4 py-2.5 text-xs font-extrabold text-[#070e1a] hover:bg-amber-200 disabled:opacity-50 cursor-pointer"
+            >
+              {busyId === "mark_all_read"
+                ? "Updating…"
+                : `Mark all ${unreadCount} unread as read`}
+            </button>
+          )}
+        </div>
       </div>
 
+      {bannerMessage && (
+        <div
+          role="status"
+          className="rounded-xl border border-emerald-400/40 bg-emerald-950/40 px-4 py-3 text-xs font-semibold text-emerald-100"
+        >
+          {bannerMessage}
+        </div>
+      )}
+
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         <div className="rounded-xl border border-rose-400/35 bg-[#10223f] p-4">
           <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-rose-300">
             New / Unread
@@ -441,52 +696,60 @@ export function AdminSubmissionsInbox({
         </div>
         <div className="rounded-xl border border-amber-300/35 bg-[#10223f] p-4">
           <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-amber-200">
-            Estimate Requests
+            Client Leads
           </p>
           <p className="mt-1 font-mono text-2xl font-black text-white">
-            {estimateCount}
-          </p>
-        </div>
-        <div className="rounded-xl border border-sky-300/35 bg-[#10223f] p-4">
-          <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-sky-200">
-            Investor Inquiries
-          </p>
-          <p className="mt-1 font-mono text-2xl font-black text-white">
-            {investorCount}
+            {clientCount}
           </p>
         </div>
         <div className="rounded-xl border border-emerald-300/35 bg-[#10223f] p-4">
           <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-200">
-            Vendor Applications
+            Vendors / Subs
           </p>
           <p className="mt-1 font-mono text-2xl font-black text-white">
             {vendorCount}
           </p>
         </div>
+        <div className="rounded-xl border border-sky-300/35 bg-[#10223f] p-4">
+          <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-sky-200">
+            Investors
+          </p>
+          <p className="mt-1 font-mono text-2xl font-black text-white">
+            {investorCount}
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-600/70 bg-[#10223f] p-4">
+          <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-300">
+            Spam &amp; Tests
+          </p>
+          <p className="mt-1 font-mono text-2xl font-black text-slate-200">
+            {activeNoiseCount}
+          </p>
+        </div>
       </div>
 
-      {/* Filters & Search */}
+      {/* Category Filter Pills & Search */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
           {(
             [
-              { id: "all", label: `All Active (${submissions.filter((s) => s.status !== "archived").length})` },
+              { id: "all", label: `All (${active.length})` },
+              { id: "client_lead", label: `Clients (${clientCount})` },
+              { id: "vendor_subcontractor", label: `Vendors (${vendorCount})` },
+              { id: "investor_partner", label: `Investors (${investorCount})` },
+              { id: "outreach_spam", label: `Spam / Outreach (${spamCount})` },
+              { id: "internal_test", label: `Tests (${testCount})` },
               { id: "unread", label: `Unread (${unreadCount})` },
-              { id: "estimate", label: `Estimates (${estimateCount})` },
-              { id: "investor", label: `Investors (${investorCount})` },
-              { id: "vendor", label: `Vendors (${vendorCount})` },
-              {
-                id: "archived",
-                label: `Archived (${submissions.filter((s) => s.status === "archived").length})`,
-              },
+              { id: "archived", label: `Archived (${archivedCount})` },
             ] as const
           ).map((tabItem) => (
             <button
               key={tabItem.id}
               type="button"
+              data-testid={`inbox-filter-${tabItem.id}`}
               onClick={() => setFilter(tabItem.id)}
               className={
-                "rounded-xl border px-3.5 py-2 text-xs font-bold transition cursor-pointer " +
+                "rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer " +
                 (filter === tabItem.id
                   ? "border-[#eab869] bg-[#eab869]/20 text-amber-100"
                   : "border-slate-700 bg-[#09172b] text-slate-300 hover:border-amber-200/40")
@@ -500,7 +763,7 @@ export function AdminSubmissionsInbox({
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search name, email, phone, city or details…"
+          placeholder="Search name, email, phone, category or details…"
           aria-label="Search website form submissions"
           className="min-h-10 w-full sm:w-72 rounded-xl border border-slate-600 bg-[#09172b] px-3.5 py-2 text-xs text-white placeholder:text-slate-400 focus:border-amber-200 focus:outline-none"
         />
@@ -509,15 +772,25 @@ export function AdminSubmissionsInbox({
       {/* Submissions List */}
       {visible.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-700 bg-[#09172b]/60 p-8 text-center text-sm text-slate-300">
-          No website form submissions match the current filter.
+          No inbox submissions match the current filter.
         </div>
       ) : (
         <div className="space-y-4">
           {visible.map((item) => {
             const meta = FORM_BADGE[item.formKind] || FORM_BADGE.estimate;
+            const classification = item.classification;
+            const catMeta = classification
+              ? CATEGORY_BADGE[classification.category]
+              : CATEGORY_BADGE.client_lead;
+            const priMeta = classification
+              ? PRIORITY_BADGE[classification.priority]
+              : PRIORITY_BADGE.medium;
             const isUnread = item.status === "unread";
             const isFocused = focusId === item.id;
             const p = item.payload || {};
+            const draft = drafts[item.id];
+            const replies = item.replies || [];
+
             return (
               <article
                 key={item.id}
@@ -535,8 +808,25 @@ export function AdminSubmissionsInbox({
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span
+                        data-testid={`submission-category-badge-${item.id}`}
                         className={
-                          "rounded-md border px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider " +
+                          "rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wider " +
+                          catMeta.badgeClass
+                        }
+                      >
+                        {classification?.label || catMeta.label}
+                      </span>
+                      <span
+                        className={
+                          "rounded-full border px-2 py-0.5 font-mono text-[10px] font-black uppercase " +
+                          priMeta.badgeClass
+                        }
+                      >
+                        {priMeta.label}
+                      </span>
+                      <span
+                        className={
+                          "rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider " +
                           meta.badgeClass
                         }
                       >
@@ -555,6 +845,23 @@ export function AdminSubmissionsInbox({
                         Received {formatTime(item.createdAt)}
                       </span>
                     </div>
+
+                    {classification?.reasons && classification.reasons.length > 0 && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {classification.reasons.map((reason) => (
+                          <span
+                            key={reason}
+                            className="rounded-md border border-slate-700/80 bg-[#071326] px-2 py-0.5 text-[10px] font-medium text-slate-300"
+                          >
+                            {reason}
+                          </span>
+                        ))}
+                        <span className="font-mono text-[10px] text-slate-500">
+                          {classification.confidencePct}%
+                        </span>
+                      </div>
+                    )}
+
                     <h4 className="mt-2 text-lg font-bold text-white">
                       {item.senderName}
                       {item.companyOrType ? (
@@ -567,6 +874,36 @@ export function AdminSubmissionsInbox({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    <label className="sr-only" htmlFor={`reclassify-${item.id}`}>
+                      Reclassify submission
+                    </label>
+                    <select
+                      id={`reclassify-${item.id}`}
+                      data-testid={`reclassify-select-${item.id}`}
+                      aria-label="Reclassify submission category"
+                      disabled={busyId === `reclassify-${item.id}`}
+                      value={item.categoryOverride ?? "auto"}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        void patchSubmission(
+                          {
+                            action: "reclassify",
+                            id: item.id,
+                            category: val === "auto" ? null : val,
+                          },
+                          `reclassify-${item.id}`
+                        );
+                      }}
+                      className="rounded-lg border border-slate-600 bg-[#071326] px-2.5 py-1.5 text-xs font-semibold text-slate-200 focus:border-amber-200 focus:outline-none cursor-pointer"
+                    >
+                      <option value="auto">Auto ({catMeta.shortLabel})</option>
+                      {SUBMISSION_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {CATEGORY_LABELS[cat]}
+                        </option>
+                      ))}
+                    </select>
+
                     {item.senderPhone && (
                       <a
                         href={`tel:${item.senderPhone}`}
@@ -575,19 +912,34 @@ export function AdminSubmissionsInbox({
                         📞 {item.senderPhone}
                       </a>
                     )}
+
                     {item.senderEmail && (
-                      <a
-                        href={`mailto:${item.senderEmail}?subject=${encodeURIComponent(`TAYCO Response — ${meta.label} (${item.id.slice(0, 8)})`)}`}
-                        className="rounded-lg border border-sky-300/35 bg-sky-400/10 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-400/20"
+                      <button
+                        type="button"
+                        data-testid={`reply-toggle-btn-${item.id}`}
+                        onClick={() => toggleComposer(item)}
+                        className={
+                          "rounded-lg border px-3 py-1.5 text-xs font-extrabold transition cursor-pointer " +
+                          (draft?.open
+                            ? "border-[#eab869] bg-[#eab869] text-[#070e1a]"
+                            : "border-sky-300/45 bg-sky-400/15 text-sky-100 hover:bg-sky-400/25")
+                        }
                       >
-                        ✉️ Reply via Email
-                      </a>
+                        ✉️ {draft?.open ? "Close Reply" : "Reply"}
+                        {replies.length > 0 ? ` (${replies.length})` : ""}
+                      </button>
                     )}
+
                     {isUnread ? (
                       <button
                         type="button"
                         disabled={busyId === item.id}
-                        onClick={() => void mutateStatus("mark_read", item.id)}
+                        onClick={() =>
+                          void patchSubmission(
+                            { action: "mark_read", id: item.id },
+                            item.id
+                          )
+                        }
                         className="rounded-lg bg-[#eab869] px-3 py-1.5 text-xs font-extrabold text-[#070e1a] hover:bg-amber-200 cursor-pointer"
                       >
                         Mark as Read
@@ -596,24 +948,167 @@ export function AdminSubmissionsInbox({
                       <button
                         type="button"
                         disabled={busyId === item.id}
-                        onClick={() => void mutateStatus("mark_unread", item.id)}
+                        onClick={() =>
+                          void patchSubmission(
+                            { action: "mark_unread", id: item.id },
+                            item.id
+                          )
+                        }
                         className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-amber-200 cursor-pointer"
                       >
                         Mark Unread
                       </button>
                     )}
-                    {item.status !== "archived" && (
+
+                    {item.status !== "archived" ? (
                       <button
                         type="button"
                         disabled={busyId === item.id}
-                        onClick={() => void mutateStatus("archive", item.id)}
+                        onClick={() =>
+                          void patchSubmission(
+                            { action: "archive", id: item.id },
+                            item.id
+                          )
+                        }
                         className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-400 hover:border-rose-300 hover:text-rose-200 cursor-pointer"
                       >
                         Archive
                       </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyId === item.id}
+                        onClick={() =>
+                          void patchSubmission(
+                            { action: "restore", id: item.id },
+                            item.id
+                          )
+                        }
+                        className="rounded-lg border border-emerald-400/45 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20 cursor-pointer"
+                      >
+                        Restore
+                      </button>
                     )}
                   </div>
                 </div>
+
+                {draft?.success && (
+                  <div
+                    role="status"
+                    className="mt-3 rounded-xl border border-emerald-400/45 bg-emerald-950/40 px-3.5 py-2.5 text-xs font-semibold text-emerald-100"
+                  >
+                    ✓ {draft.success}
+                  </div>
+                )}
+
+                {/* Inline Direct Reply Composer */}
+                {draft?.open && (
+                  <div
+                    data-testid={`reply-composer-${item.id}`}
+                    className="mt-4 space-y-3 rounded-xl border border-[#eab869]/45 bg-[#071326] p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/70 pb-2">
+                      <div>
+                        <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#eab869]">
+                          Direct Reply via TAYCO Mail (Stalwart SMTP)
+                        </p>
+                        <p className="mt-0.5 text-xs text-slate-300">
+                          To: <strong className="text-white">{item.senderEmail}</strong> · From:{" "}
+                          <span className="text-amber-200">info@tayco.llc</span>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDrafts((prev) => ({
+                            ...prev,
+                            [item.id]: {
+                              ...draft,
+                              subject: classification?.suggestedReply?.subject || draft.subject,
+                              body: classification?.suggestedReply?.body || draft.body,
+                              error: null,
+                            },
+                          }))
+                        }
+                        className="rounded-md border border-slate-600 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:border-amber-200 hover:text-white cursor-pointer"
+                      >
+                        Reset Suggested Draft
+                      </button>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor={`reply-subject-${item.id}`}
+                        className="block text-[11px] font-bold uppercase tracking-wider text-slate-400"
+                      >
+                        Subject
+                      </label>
+                      <input
+                        id={`reply-subject-${item.id}`}
+                        type="text"
+                        value={draft.subject}
+                        onChange={(e) =>
+                          updateDraftField(item.id, "subject", e.target.value)
+                        }
+                        disabled={draft.sending}
+                        className="mt-1 w-full rounded-lg border border-slate-600 bg-[#0b1b33] px-3 py-2 text-xs text-white focus:border-amber-200 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor={`reply-body-${item.id}`}
+                        className="block text-[11px] font-bold uppercase tracking-wider text-slate-400"
+                      >
+                        Message
+                      </label>
+                      <textarea
+                        id={`reply-body-${item.id}`}
+                        rows={8}
+                        value={draft.body}
+                        onChange={(e) =>
+                          updateDraftField(item.id, "body", e.target.value)
+                        }
+                        disabled={draft.sending}
+                        className="mt-1 w-full rounded-lg border border-slate-600 bg-[#0b1b33] px-3 py-2 text-xs leading-relaxed text-white focus:border-amber-200 focus:outline-none"
+                      />
+                    </div>
+
+                    {draft.error && (
+                      <p
+                        role="alert"
+                        className="rounded-lg border border-rose-400/45 bg-rose-950/50 px-3 py-2 text-xs font-semibold text-rose-100"
+                      >
+                        {draft.error}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <span className="font-mono text-[10px] text-slate-400">
+                        Includes branded TAYCO HTML + [Ref: {item.id.slice(0, 8).toUpperCase()}] &amp; saves to reply history
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={draft.sending}
+                          onClick={() => toggleComposer(item)}
+                          className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-300 hover:border-slate-400 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`send-reply-btn-${item.id}`}
+                          disabled={draft.sending}
+                          onClick={() => void sendReply(item)}
+                          className="rounded-lg bg-[#eab869] px-4 py-2 text-xs font-extrabold text-[#070e1a] hover:bg-amber-200 disabled:opacity-50 cursor-pointer"
+                        >
+                          {draft.sending ? "Sending…" : "Send via TAYCO Mail"}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 <dl className="mt-4 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
                   <div className="rounded-xl border border-slate-700/70 bg-[#071326] p-3">
@@ -629,7 +1124,9 @@ export function AdminSubmissionsInbox({
                     </dd>
                   </div>
                   <div className="rounded-xl border border-slate-700/70 bg-[#071326] p-3">
-                    <dt className="text-slate-400">Location / States</dt>
+                    <dt className="text-slate-400">
+                      {item.formKind === "email" ? "Receiving Mailbox" : "Location / States"}
+                    </dt>
                     <dd className="mt-1 font-semibold text-white">
                       {item.location || "—"}
                     </dd>
@@ -640,19 +1137,23 @@ export function AdminSubmissionsInbox({
                         ? "Trades & Crew"
                         : item.formKind === "investor"
                           ? "Portfolio / Work Needed"
-                          : "Project Type"}
+                          : item.formKind === "email"
+                            ? "Email Subject"
+                            : "Project Type"}
                     </dt>
                     <dd className="mt-1 font-semibold text-amber-200">
                       {item.formKind === "vendor"
                         ? `${String(p.trades || "—")} (${String(p.crewSize || "crew N/A")})`
                         : item.formKind === "investor"
                           ? `${String(p.workNeeded || "—")} ${p.properties ? `· ${String(p.properties)} props` : ""}`
-                          : `${String(p.projectType || item.companyOrType || "General")}${typeof p.sqft === "number" ? ` · ${p.sqft.toLocaleString()} sq ft` : ""}${typeof p.budgetIllustrationUsd === "number" ? ` (~$${p.budgetIllustrationUsd.toLocaleString()})` : ""}`}
+                          : item.formKind === "email"
+                            ? String(p.subject || item.companyOrType || "(No subject)")
+                            : `${String(p.projectType || item.companyOrType || "General")}${typeof p.sqft === "number" ? ` · ${p.sqft.toLocaleString()} sq ft` : ""}${typeof p.budgetIllustrationUsd === "number" ? ` (~$${p.budgetIllustrationUsd.toLocaleString()})` : ""}`}
                     </dd>
                   </div>
                 </dl>
 
-<AdminReferenceImages payload={p} />
+                <AdminReferenceImages payload={p} />
 
                 {item.summary && (
                   <div className="mt-4 rounded-xl border border-amber-200/20 bg-[#071326] p-4">
@@ -680,6 +1181,40 @@ export function AdminSubmissionsInbox({
                       <strong>License #:</strong>{" "}
                       {String(p.licenseNumber || "Not provided")}
                     </span>
+                  </div>
+                )}
+
+                {/* Sent Replies History */}
+                {replies.length > 0 && (
+                  <div
+                    data-testid={`reply-history-${item.id}`}
+                    className="mt-4 space-y-2.5 rounded-xl border border-emerald-400/30 bg-[#071829] p-4"
+                  >
+                    <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      Sent Replies History ({replies.length})
+                    </p>
+                    {replies.map((reply) => (
+                      <div
+                        key={reply.id}
+                        className="rounded-lg border border-slate-700/70 bg-[#0b1f38]/80 p-3 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/60 pb-1.5">
+                          <span className="font-bold text-white">
+                            {reply.subject}
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-400">
+                            Sent {formatTime(reply.sentAt)} by {reply.sentBy}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          From: {reply.fromEmail} → To: {reply.toEmail}
+                          {reply.providerId ? ` · ID: ${reply.providerId}` : ""}
+                        </p>
+                        <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-200">
+                          {reply.bodyText}
+                        </p>
+                      </div>
+                    ))}
                   </div>
                 )}
 

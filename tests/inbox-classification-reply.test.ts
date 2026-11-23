@@ -1,0 +1,707 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import type { Actor } from '../lib/auth';
+import * as auth from '../lib/auth';
+import {
+  archiveSpamWebsiteSubmissions,
+  database,
+  getWebsiteSubmissionById,
+  ingestInboundWebsiteEmail,
+  listWebsiteSubmissions,
+  overrideWebsiteSubmissionCategory,
+  recordWebsiteSubmissionReply,
+  submitWebsite,
+  updateWebsiteSubmissionStatus,
+} from '../lib/erp';
+import { classifyWebsiteSubmission } from '../lib/inbox-classifier';
+import {
+  processNotifications,
+  sendAdminSubmissionReply,
+  sendSubmissionAutoAck,
+} from '../lib/notifications';
+import * as submissionsRoute from '../app/api/admin/submissions/route';
+import * as inboundEmailRoute from '../app/api/admin/inbound-email/route';
+
+function startMockSmtpServer() {
+  const captured: Array<{ mailFrom: string; rcptTo: string[]; rawData: string }> = [];
+  const server = net.createServer((socket) => {
+    let buffer = '';
+    let inData = false;
+    let dataLines: string[] = [];
+    let current = { mailFrom: '', rcptTo: [] as string[], rawData: '' };
+
+    socket.write('220 stalwart.tayco.test ESMTP Mock\r\n');
+
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      for (;;) {
+        const idx = buffer.indexOf('\n');
+        if (idx === -1) break;
+        const line = buffer.slice(0, idx).replace(/\r$/, '');
+        buffer = buffer.slice(idx + 1);
+
+        if (inData) {
+          if (line === '.') {
+            inData = false;
+            current.rawData = dataLines.map((l) => (l.startsWith('..') ? l.slice(1) : l)).join('\r\n');
+            dataLines = [];
+            captured.push({ ...current, rcptTo: [...current.rcptTo] });
+            current = { mailFrom: '', rcptTo: [], rawData: '' };
+            socket.write(`250 2.0.0 Ok: queued as Q-${captured.length}\r\n`);
+          } else {
+            dataLines.push(line);
+          }
+          continue;
+        }
+
+        const upper = line.toUpperCase();
+        if (upper.startsWith('EHLO ') || upper.startsWith('HELO ')) {
+          socket.write('250-stalwart.tayco.test\r\n250 SIZE 52428800\r\n');
+        } else if (upper.startsWith('MAIL FROM:')) {
+          current.mailFrom = line.slice(10).trim();
+          socket.write('250 2.1.0 Ok\r\n');
+        } else if (upper.startsWith('RCPT TO:')) {
+          current.rcptTo.push(line.slice(8).trim());
+          socket.write('250 2.1.5 Ok\r\n');
+        } else if (upper === 'DATA') {
+          inData = true;
+          socket.write('354 End data with <CR><LF>.<CR><LF>\r\n');
+        } else if (upper === 'QUIT') {
+          socket.write('221 2.0.0 Bye\r\n');
+          socket.end();
+        } else {
+          socket.write('502 5.5.1 Command not implemented\r\n');
+        }
+      }
+    });
+  });
+
+  return new Promise<{ port: number; captured: typeof captured; close: () => Promise<void> }>((resolve, reject) => {
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address() as net.AddressInfo;
+      resolve({
+        port: addr.port,
+        captured,
+        close: () => new Promise((res) => server.close(() => res())),
+      });
+    });
+  });
+}
+
+test('classifyWebsiteSubmission accurately classifies production real-world scenarios', () => {
+  // 1. Scaped USA — high-priority vendor/subcontractor
+  const scaped = classifyWebsiteSubmission({
+    id: 'sub-scaped-001',
+    formKind: 'vendor',
+    senderName: 'David Morales, COO',
+    senderEmail: 'dmorales@scapedusa.com',
+    senderPhone: '214-890-4411',
+    companyOrType: 'Scaped USA',
+    location: 'DFW Metroplex, Texas',
+    summary: 'Commercial roofing & storm restoration crews ready 24/7. Xactimate certified, $2M general liability + umbrella insured.',
+    payload: {
+      businessName: 'Scaped USA',
+      contactName: 'David Morales',
+      trades: 'Commercial Roofing, Storm Restoration',
+      crewSize: '3 crews (18 installers)',
+      insured: 'Yes',
+    },
+  });
+  assert.equal(scaped.category, 'vendor_subcontractor');
+  assert.equal(scaped.priority, 'high');
+  assert.equal(scaped.isAutoAckEligible, true);
+  assert.ok(scaped.confidencePct >= 80);
+  assert.ok(scaped.reasons.length > 0 && scaped.reasons.length <= 4);
+  assert.match(scaped.suggestedReply.body, /COI|Certificate of Insurance/i);
+  assert.match(scaped.suggestedReply.body, /W-9/i);
+  assert.match(scaped.suggestedReply.subject, /Scaped USA/);
+
+  // 2. WIS Pro Cleaning — vendor/subcontractor
+  const wis = classifyWebsiteSubmission({
+    id: 'sub-wis-002',
+    formKind: 'vendor',
+    senderName: 'Carlos Mendez',
+    senderEmail: 'ops@wisprocleaning.com',
+    senderPhone: '414-312-9088',
+    companyOrType: 'WIS Pro Cleaning',
+    location: 'Milwaukee, WI',
+    summary: 'Commercial post-construction cleaning services and janitorial crews, fully insured and bonded.',
+    payload: {
+      businessName: 'WIS Pro Cleaning',
+      trades: 'Post-Construction Cleaning',
+      insured: 'Yes',
+    },
+  });
+  assert.equal(wis.category, 'vendor_subcontractor');
+  assert.equal(wis.priority, 'high');
+  assert.equal(wis.isAutoAckEligible, true);
+
+  // 3. Jennifer Wesley — cold AI/SEO pitch abusing the /estimate form MUST be outreach_spam
+  const jennifer = classifyWebsiteSubmission({
+    id: 'sub-jen-003',
+    formKind: 'estimate',
+    senderName: 'Jennifer Wesley',
+    senderEmail: 'jenniferwesleymkt14@gmail.com',
+    senderPhone: '800-442-1190',
+    companyOrType: 'Commercial Roofing',
+    summary:
+      'Hi team, we checked your brand in ChatGPT search results and found a major visibility gap compared to local competitors. Mind if I email them over?',
+  });
+  assert.equal(jennifer.category, 'outreach_spam');
+  assert.equal(jennifer.priority, 'low');
+  assert.equal(jennifer.isAutoAckEligible, false);
+  assert.ok(jennifer.confidencePct >= 85);
+
+  // 4. Atlas E2E / 555-0199 / Verificacion Stalwart -> internal_test
+  const atlasTest = classifyWebsiteSubmission({
+    id: 'sub-test-004',
+    formKind: 'estimate',
+    senderName: 'Atlas E2E Probe',
+    senderEmail: 'test@tayco.llc',
+    senderPhone: '555-0199',
+    summary: 'Verificacion Stalwart smoke test submission',
+  });
+  assert.equal(atlasTest.category, 'internal_test');
+  assert.equal(atlasTest.priority, 'low');
+  assert.equal(atlasTest.isAutoAckEligible, false);
+
+  // 5. Real commercial roof replacement lead -> client_lead HIGH
+  const commercialLead = classifyWebsiteSubmission({
+    id: 'sub-lead-005',
+    formKind: 'estimate',
+    senderName: 'Hannah Brooks',
+    senderEmail: 'hbrooks@northstarlogistics.com',
+    senderPhone: '630-882-3100',
+    companyOrType: 'Commercial TPO Roof Replacement',
+    location: 'Naperville, IL',
+    summary: 'Active leak on 42,000 sq ft warehouse flat roof after hail storm. Need full TPO roof replacement estimate.',
+    payload: { sqft: 42000, budgetIllustrationUsd: 480000 },
+  });
+  assert.equal(commercialLead.category, 'client_lead');
+  assert.equal(commercialLead.priority, 'high');
+  assert.equal(commercialLead.isAutoAckEligible, true);
+  assert.match(commercialLead.suggestedReply.body, /site inspection|scoping call/i);
+
+  // 6. Real investor / partner -> investor_partner HIGH
+  const investor = classifyWebsiteSubmission({
+    id: 'sub-inv-006',
+    formKind: 'investor',
+    senderName: 'Marcus Sterling',
+    senderEmail: 'msterling@crestlinecapital.com',
+    senderPhone: '312-901-7721',
+    companyOrType: 'Crestline Capital Partners',
+    location: 'IL / WI / TX',
+    summary: 'Looking for a turnkey construction partner for our 18-property multifamily portfolio equity & JV acquisitions.',
+    payload: { company: 'Crestline Capital Partners', properties: '18', investmentRange: '$5M-$15M' },
+  });
+  assert.equal(investor.category, 'investor_partner');
+  assert.equal(investor.priority, 'high');
+  assert.equal(investor.isAutoAckEligible, true);
+  assert.match(investor.suggestedReply.body, /executive overview/i);
+
+  // 7. Inbound vendor email (formKind='email') -> vendor_subcontractor
+  const inboundVendorEmail = classifyWebsiteSubmission({
+    id: 'sub-mail-007',
+    formKind: 'email',
+    senderName: 'Luis Ortega',
+    senderEmail: 'dispatch@lonestarroofingcrews.com',
+    location: 'vendors@tayco.llc',
+    companyOrType: 'Subcontractor Onboarding — COI & W-9 Attached',
+    summary: 'We have 4 commercial roofing crews with $2M general liability and Xactimate support. Please add us to your vendor onboarding list.',
+    payload: { subject: 'Subcontractor Onboarding — COI & W-9 Attached' },
+  });
+  assert.equal(inboundVendorEmail.category, 'vendor_subcontractor');
+  assert.equal(inboundVendorEmail.priority, 'high');
+  assert.equal(inboundVendorEmail.isAutoAckEligible, true);
+  assert.match(inboundVendorEmail.suggestedReply.subject, /^Re: Subcontractor Onboarding/);
+
+  // 8. Manual override preserves transparency and updates suggestedReply & eligibility
+  const overridden = classifyWebsiteSubmission({
+    id: 'sub-jen-003',
+    formKind: 'estimate',
+    senderName: 'Jennifer Wesley',
+    senderEmail: 'jenniferwesleymkt14@gmail.com',
+    summary: 'ChatGPT search results visibility gap email them over',
+    categoryOverride: 'client_lead',
+  });
+  assert.equal(overridden.category, 'client_lead');
+  assert.equal(overridden.confidencePct, 100);
+  assert.equal(overridden.isAutoAckEligible, true);
+  assert.equal(overridden.reasons[0], 'Manual override');
+  assert.ok(overridden.reasons.length >= 2);
+});
+
+test('SQLite persistence: legacy migration, replies, category override, archive_spam, and inbound email idempotency', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tayco-inbox-erp-'));
+  const dbPath = path.join(dir, 'erp.sqlite');
+  const prevDb = process.env.TAYCO_ERP_DB_PATH;
+  const prevSecret = process.env.TAYCO_SESSION_SECRET;
+
+  // Create a legacy website_submissions table WITHOUT category_override to verify safe migration
+  const seedDb = new DatabaseSync(dbPath);
+  seedDb.exec(`
+    CREATE TABLE website_submissions(
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      form_kind TEXT NOT NULL,
+      sender_name TEXT NOT NULL,
+      sender_email TEXT NOT NULL,
+      sender_phone TEXT NOT NULL,
+      company_or_type TEXT NOT NULL DEFAULT '',
+      location TEXT NOT NULL DEFAULT '',
+      summary TEXT NOT NULL DEFAULT '',
+      payload_encrypted TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'unread',
+      created_at TEXT NOT NULL,
+      read_at TEXT,
+      read_by TEXT
+    );
+  `);
+  seedDb.close();
+
+  process.env.TAYCO_ERP_DB_PATH = dbPath;
+  process.env.TAYCO_SESSION_SECRET = randomBytes(48).toString('hex');
+
+  const admin: Actor = {
+    id: 'admin-inbox-1',
+    email: 'admin@tayco.llc',
+    role: 'admin',
+    tenantId: 'tayco_llc',
+    projectIds: [],
+  };
+
+  try {
+    // Opening database() must run safe ALTER TABLE migration + create website_submission_replies
+    const db = database();
+    const cols = db.prepare('PRAGMA table_info(website_submissions)').all() as Array<{ name: string }>;
+    assert.ok(cols.some((c) => c.name === 'category_override'), 'category_override migration must apply cleanly');
+
+    const realLead = submitWebsite(
+      'estimate',
+      {
+        fullName: 'Rachel Kim',
+        phone: '312-774-8820',
+        email: 'rkim@midwestwarehouse.com',
+        projectType: 'Commercial Flat Roof Replacement',
+        projectLocation: 'Chicago, IL',
+        projectDetails: '30,000 sq ft commercial TPO roof replacement with active leak.',
+        sqft: 30000,
+      },
+      randomUUID(),
+    );
+
+    const spamSub = submitWebsite(
+      'estimate',
+      {
+        fullName: 'Jennifer Wesley',
+        phone: '800-332-9910',
+        email: 'jenniferwesleymkt14@gmail.com',
+        projectDetails: 'We noticed your website has a visibility gap in ChatGPT search results. Want me to email them over?',
+      },
+      randomUUID(),
+    );
+
+    const testSub = submitWebsite(
+      'estimate',
+      {
+        fullName: 'Atlas E2E',
+        phone: '555-0199',
+        email: 'test@tayco.llc',
+        projectDetails: 'Smoke test verificacion stalwart',
+      },
+      randomUUID(),
+    );
+
+    // 1. Record reply -> persists reply, marks unread -> read, logs audit
+    const reply = recordWebsiteSubmissionReply(admin, {
+      submissionId: realLead.id,
+      fromEmail: 'info@tayco.llc',
+      toEmail: 'rkim@midwestwarehouse.com',
+      replyTo: 'info@tayco.llc',
+      subject: 'TAYCO Commercial Roof Site Inspection',
+      bodyText: 'Hi Rachel, we can inspect your 30,000 sq ft roof tomorrow at 10 AM.',
+      providerId: '<msg-reply-1@tayco.llc>',
+    });
+    assert.ok(reply.id);
+    assert.equal(reply.submissionId, realLead.id);
+
+    const hydratedLead = getWebsiteSubmissionById(admin, realLead.id)!;
+    assert.equal(hydratedLead.status, 'read');
+    assert.equal(hydratedLead.replies.length, 1);
+    assert.equal(hydratedLead.replies[0].providerId, '<msg-reply-1@tayco.llc>');
+    assert.equal(hydratedLead.classification.category, 'client_lead');
+    assert.equal(hydratedLead.classification.priority, 'high');
+
+    // 2. Manual category override & reset
+    const overridden = overrideWebsiteSubmissionCategory(admin, realLead.id, 'investor_partner');
+    assert.equal(overridden.categoryOverride, 'investor_partner');
+    assert.equal(overridden.classification.category, 'investor_partner');
+    assert.equal(overridden.classification.reasons[0], 'Manual override');
+
+    const reset = overrideWebsiteSubmissionCategory(admin, realLead.id, null);
+    assert.equal(reset.categoryOverride, null);
+    assert.equal(reset.classification.category, 'client_lead');
+
+    // 3. Archive spam & internal_test in one click without touching real leads
+    const archived = archiveSpamWebsiteSubmissions(admin);
+    assert.equal(archived.archivedCount, 2);
+    assert.ok(archived.archivedIds.includes(spamSub.id));
+    assert.ok(archived.archivedIds.includes(testSub.id));
+    assert.equal(getWebsiteSubmissionById(admin, realLead.id)?.status, 'read');
+    assert.equal(getWebsiteSubmissionById(admin, spamSub.id)?.status, 'archived');
+
+    // Restore archived item works too
+    const restoredList = updateWebsiteSubmissionStatus(admin, { action: 'restore', id: spamSub.id });
+    assert.equal(restoredList.find((s) => s.id === spamSub.id)?.status, 'read');
+
+    // 4. Inbound email ingestion + deduplication by messageId
+    const first = ingestInboundWebsiteEmail({
+      from: 'David Morales <dmorales@scapedusa.com>',
+      to: 'vendors@tayco.llc',
+      subject: 'Subcontractor Onboarding — Commercial Roofing Crews (DFW)',
+      text: 'Hello TAYCO team, Scaped USA has commercial roofing crews in DFW with Xactimate and general liability COI ready.',
+      messageId: '<inbound-scaped-20261123@scapedusa.com>',
+      receivedAt: '2026-11-23T12:00:00Z',
+    });
+    assert.equal(first.deduplicated, false);
+    assert.equal(first.formKind, 'email');
+    assert.equal(first.senderEmail, 'dmorales@scapedusa.com');
+    assert.equal(first.senderName, 'David Morales');
+    assert.equal(first.classification.category, 'vendor_subcontractor');
+    assert.equal(first.classification.priority, 'high');
+    assert.equal(first.payload.message_id, '<inbound-scaped-20261123@scapedusa.com>');
+
+    const second = ingestInboundWebsiteEmail({
+      from: 'David Morales <dmorales@scapedusa.com>',
+      to: 'vendors@tayco.llc',
+      subject: 'Subcontractor Onboarding — Commercial Roofing Crews (DFW)',
+      text: 'Retry payload',
+      messageId: '<inbound-scaped-20261123@scapedusa.com>',
+    });
+    assert.equal(second.deduplicated, true);
+    assert.equal(second.id, first.id);
+
+    const allSubmissions = listWebsiteSubmissions(admin);
+    assert.equal(allSubmissions.filter((s) => s.formKind === 'email').length, 1);
+
+    // Verify audit entries exist
+    const auditActions = (
+      db.prepare('SELECT action FROM audit WHERE tenant_id=?').all(admin.tenantId) as Array<{ action: string }>
+    ).map((r) => r.action);
+    assert.ok(auditActions.includes('submission_reply'));
+    assert.ok(auditActions.includes('submission_archive_spam'));
+    assert.ok(auditActions.includes('submission_reclassify_investor_partner'));
+  } finally {
+    database().close();
+    if (prevDb === undefined) delete process.env.TAYCO_ERP_DB_PATH;
+    else process.env.TAYCO_ERP_DB_PATH = prevDb;
+    if (prevSecret === undefined) delete process.env.TAYCO_SESSION_SECRET;
+    else process.env.TAYCO_SESSION_SECRET = prevSecret;
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Ignore Windows temp lock
+    }
+  }
+});
+
+test('Auto-ACK, Direct Portal Reply, Inbound Email Webhook auth/ingestion, and Admin Submissions API routes', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tayco-inbox-http-'));
+  const erpDbPath = path.join(dir, 'erp.sqlite');
+  const authDbPath = path.join(dir, 'auth.sqlite');
+  const smtp = await startMockSmtpServer();
+
+  const envKeys = [
+    'TAYCO_ERP_DB_PATH',
+    'TAYCO_AUTH_DB_PATH',
+    'TAYCO_SESSION_SECRET',
+    'TAYCO_APP_URL',
+    'STALWART_SMTP_HOST',
+    'STALWART_SMTP_PORT',
+    'STALWART_SMTP_TLS',
+    'TAYCO_EMAIL_FROM',
+    'TAYCO_REPLY_TO_EMAIL',
+    'TAYCO_NOTIFY_EMAIL',
+    'TAYCO_INBOUND_WEBHOOK_SECRET',
+  ];
+  const prevEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+
+  process.env.TAYCO_ERP_DB_PATH = erpDbPath;
+  process.env.TAYCO_AUTH_DB_PATH = authDbPath;
+  process.env.TAYCO_SESSION_SECRET = randomBytes(48).toString('hex');
+  process.env.TAYCO_APP_URL = 'https://tayco.test';
+  process.env.STALWART_SMTP_HOST = '127.0.0.1';
+  process.env.STALWART_SMTP_PORT = String(smtp.port);
+  process.env.STALWART_SMTP_TLS = 'none';
+  process.env.TAYCO_EMAIL_FROM = 'info@tayco.llc';
+  process.env.TAYCO_REPLY_TO_EMAIL = 'info@tayco.llc';
+  process.env.TAYCO_NOTIFY_EMAIL = 'randolf@tayco.llc';
+  delete process.env.TAYCO_INBOUND_WEBHOOK_SECRET;
+
+  try {
+    // 1. Inbound email webhook MUST fail closed (503) when secret is not configured
+    const unconfiguredRes = await inboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/inbound-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from: 'lead@client.com',
+          to: 'info@tayco.llc',
+          subject: 'Need quote',
+          text: 'Roof replacement needed',
+        }),
+      }),
+    );
+    assert.equal(unconfiguredRes.status, 503);
+
+    // Configure webhook secret
+    const webhookSecret = 'tayco-inbound-secret-test-99112233';
+    process.env.TAYCO_INBOUND_WEBHOOK_SECRET = webhookSecret;
+
+    // 2. Reject wrong / missing secret with 401
+    const badAuthRes = await inboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/inbound-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer wrong-secret-value',
+        },
+        body: JSON.stringify({
+          from: 'lead@client.com',
+          to: 'info@tayco.llc',
+          subject: 'Need quote',
+          text: 'Roof replacement needed',
+        }),
+      }),
+    );
+    assert.equal(badAuthRes.status, 401);
+
+    // 3. Valid inbound vendor email via Bearer -> 201 + classified + notifies admin
+    const validVendorRes = await inboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/inbound-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${webhookSecret}`,
+        },
+        body: JSON.stringify({
+          from: 'Carlos Mendez <ops@wisprocleaning.com>',
+          to: 'vendors@tayco.llc',
+          subject: 'Commercial post-construction cleaning subcontractor',
+          text: 'We provide commercial post-construction cleaning services with COI and W-9 ready.',
+          messageId: '<wis-inbound-001@wisprocleaning.com>',
+        }),
+      }),
+    );
+    assert.equal(validVendorRes.status, 201);
+    const vendorJson = await validVendorRes.json();
+    assert.equal(vendorJson.ok, true);
+    assert.equal(vendorJson.deduplicated, false);
+    assert.equal(vendorJson.classification.category, 'vendor_subcontractor');
+    assert.equal(vendorJson.adminNotified, true);
+    assert.equal(smtp.captured.length, 1);
+    assert.deepEqual(smtp.captured[0].rcptTo, ['<randolf@tayco.llc>']);
+
+    // 4. Duplicate retry via x-tayco-webhook-secret -> 200 deduplicated=true, NO second admin email
+    const retryRes = await inboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/inbound-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-tayco-webhook-secret': webhookSecret,
+        },
+        body: JSON.stringify({
+          from: 'Carlos Mendez <ops@wisprocleaning.com>',
+          to: 'vendors@tayco.llc',
+          subject: 'Commercial post-construction cleaning subcontractor',
+          text: 'Duplicate delivery',
+          messageId: '<wis-inbound-001@wisprocleaning.com>',
+        }),
+      }),
+    );
+    assert.equal(retryRes.status, 200);
+    const retryJson = await retryRes.json();
+    assert.equal(retryJson.deduplicated, true);
+    assert.equal(retryJson.id, vendorJson.id);
+    assert.equal(smtp.captured.length, 1);
+
+    // 5. Spam inbound email -> ingested & classified as outreach_spam, admin notification skipped!
+    const spamInboundRes = await inboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/inbound-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-tayco-webhook-secret': webhookSecret,
+        },
+        body: JSON.stringify({
+          from: 'jenniferwesleymkt14@gmail.com',
+          to: 'info@tayco.llc',
+          subject: 'ChatGPT search results visibility gap',
+          text: 'We noticed your website has a visibility gap in ChatGPT search results. Want me to email them over?',
+          messageId: '<spam-inbound-002@gmail.com>',
+        }),
+      }),
+    );
+    assert.equal(spamInboundRes.status, 201);
+    const spamJson = await spamInboundRes.json();
+    assert.equal(spamJson.classification.category, 'outreach_spam');
+    assert.equal(spamJson.adminNotified, false);
+    assert.equal(smtp.captured.length, 1);
+
+    // 6. Auto-ACK skips outreach_spam & internal_test, sends for real client lead
+    const skippedSpam = await sendSubmissionAutoAck({
+      id: 'ack-spam-1',
+      formKind: 'estimate',
+      senderName: 'Jennifer Wesley',
+      senderEmail: 'jenniferwesleymkt14@gmail.com',
+      summary: 'ChatGPT search results visibility gap free audit',
+    });
+    assert.equal(skippedSpam.skipped, true);
+    assert.equal(skippedSpam.reason, 'outreach_spam');
+    assert.equal(smtp.captured.length, 1);
+
+    const skippedTest = await sendSubmissionAutoAck({
+      id: 'ack-test-1',
+      formKind: 'estimate',
+      senderName: 'Atlas E2E',
+      senderEmail: 'test@tayco.llc',
+      senderPhone: '555-0199',
+      summary: 'Smoke test',
+    });
+    assert.equal(skippedTest.skipped, true);
+    assert.equal(skippedTest.reason, 'internal_test');
+    assert.equal(smtp.captured.length, 1);
+
+    const sentAck = await sendSubmissionAutoAck({
+      id: 'ack-real-12345678',
+      formKind: 'estimate',
+      senderName: 'Thomas Grant',
+      senderEmail: 'tgrant@grantproperties.com',
+      senderPhone: '214-555-7812',
+      companyOrType: 'Commercial Roofing',
+      location: 'Dallas, TX',
+      summary: 'Need commercial flat roof replacement quote for 22,000 sq ft facility.',
+    });
+    assert.equal(sentAck.ok, true);
+    assert.equal(sentAck.skipped, undefined);
+    assert.equal(smtp.captured.length, 2);
+    assert.deepEqual(smtp.captured[1].rcptTo, ['<tgrant@grantproperties.com>']);
+    assert.match(smtp.captured[1].rawData, /multipart\/alternative/);
+    assert.match(smtp.captured[1].rawData, /24 business hours/);
+    assert.match(smtp.captured[1].rawData, /ACK-REAL/);
+
+    // 7. Direct admin reply helper sends plain-text + branded HTML with [Ref: ...]
+    const directRes = await sendAdminSubmissionReply({
+      submissionId: 'reply-test-98765432',
+      toEmail: 'tgrant@grantproperties.com',
+      subject: 'TAYCO Inspection Confirmed',
+      bodyText: 'Hi Thomas,\n\nWe are confirmed for Thursday at 9:00 AM.',
+    });
+    assert.equal(directRes.ok, true);
+    assert.equal(smtp.captured.length, 3);
+    assert.match(smtp.captured[2].rawData, /multipart\/alternative/);
+    assert.match(smtp.captured[2].rawData, /\[Ref: REPLY-TE\]/);
+
+    // 8. Authenticated Admin Submissions API: GET, PATCH (reclassify + archive_spam), POST (direct reply)
+    const adminPassword = 'Strong-Admin-Password-2026!';
+    await auth.provisionAdmin('admin@tayco.llc', adminPassword);
+    const login = await auth.signIn('admin@tayco.llc', adminPassword);
+    const cookie = `tayco_session=${encodeURIComponent(login.cookie)}`;
+
+    // Outbox notification includes classification label + priority
+    submitWebsite(
+      'vendor',
+      {
+        businessName: 'Scaped USA',
+        contactName: 'David Morales',
+        phone: '214-890-4411',
+        email: 'dmorales@scapedusa.com',
+        trades: 'Commercial Roofing',
+        crewSize: '3 crews',
+        insured: 'Yes',
+        notes: 'Xactimate certified commercial storm crews in DFW.',
+      },
+      randomUUID(),
+    );
+    const outboxRes = await processNotifications(login.actor);
+    assert.equal(outboxRes.delivered, 1);
+    const alertRaw = smtp.captured.at(-1)!.rawData;
+    assert.match(alertRaw, /Vendor \/ Subcontractor/);
+    assert.match(alertRaw, /HIGH/);
+
+    // GET /api/admin/submissions returns enriched submissions + categoryCounts
+    const getRes = await submissionsRoute.GET(
+      new Request('https://tayco.test/api/admin/submissions', { headers: { cookie } }) as never,
+    );
+    assert.equal(getRes.status, 200);
+    const getJson = await getRes.json();
+    assert.equal(getJson.success, true);
+    assert.equal(getJson.categoryCounts.vendor_subcontractor, 2);
+    assert.equal(getJson.categoryCounts.outreach_spam, 1);
+
+    // POST /api/admin/submissions sends direct reply & persists history
+    const replyRes = await submissionsRoute.POST(
+      new Request('https://tayco.test/api/admin/submissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', origin: 'https://tayco.test', cookie },
+        body: JSON.stringify({
+          id: vendorJson.id,
+          subject: 'TAYCO Vendor Onboarding Packet — WIS Pro Cleaning',
+          body: 'Hi Carlos, please send over your COI and W-9 so we can onboard WIS Pro Cleaning.',
+        }),
+      }) as never,
+    );
+    assert.equal(replyRes.status, 200);
+    const replyJson = await replyRes.json();
+    assert.equal(replyJson.ok, true);
+    assert.equal(replyJson.reply.toEmail, 'ops@wisprocleaning.com');
+    assert.equal(replyJson.item.status, 'read');
+    assert.equal(replyJson.item.replies.length, 1);
+
+    // PATCH /api/admin/submissions action=archive_spam archives spam email
+    const archiveSpamRes = await submissionsRoute.PATCH(
+      new Request('https://tayco.test/api/admin/submissions', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', origin: 'https://tayco.test', cookie },
+        body: JSON.stringify({ action: 'archive_spam' }),
+      }) as never,
+    );
+    assert.equal(archiveSpamRes.status, 200);
+    const archiveSpamJson = await archiveSpamRes.json();
+    assert.equal(archiveSpamJson.archivedCount, 1);
+    assert.equal(archiveSpamJson.categoryCounts.outreach_spam, 0);
+    assert.equal(archiveSpamJson.categoryCounts.archived, 1);
+
+    // PATCH /api/admin/submissions action=reclassify updates manual override
+    const reclassRes = await submissionsRoute.PATCH(
+      new Request('https://tayco.test/api/admin/submissions', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', origin: 'https://tayco.test', cookie },
+        body: JSON.stringify({ action: 'reclassify', id: vendorJson.id, category: 'investor_partner' }),
+      }) as never,
+    );
+    assert.equal(reclassRes.status, 200);
+    const reclassJson = await reclassRes.json();
+    assert.equal(reclassJson.item.categoryOverride, 'investor_partner');
+    assert.equal(reclassJson.item.classification.category, 'investor_partner');
+  } finally {
+    database().close();
+    await smtp.close();
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Ignore Windows temp lock
+    }
+  }
+});

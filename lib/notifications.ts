@@ -1,6 +1,11 @@
-import { database, ErpError } from './erp';
+import { database, ErpError, type WebsiteSubmissionItem } from './erp';
 import type { Actor } from './auth';
 import { isStalwartConfigured, sendStalwartEmail } from './stalwart-mailer';
+import {
+  classifyWebsiteSubmission,
+  type ClassifySubmissionInput,
+  type SubmissionClassification,
+} from './inbox-classifier';
 
 type Job = { id: string; tenant_id: string; kind: string; payload: string; attempts: number; created_at: string };
 
@@ -110,16 +115,47 @@ export async function processNotifications(
       }
       if (!renewal && job.kind !== 'website_request') throw new Error('unsupported_notification_kind');
 
+      const webClassification = renewal
+        ? null
+        : classifyWebsiteSubmission({
+            id: referenceId,
+            formKind: typeof data.kind === 'string' ? data.kind : row.kind === 'vendor' ? 'vendor' : 'estimate',
+            senderName: String(data.fullName || data.contactName || data.businessName || ''),
+            senderEmail: typeof data.email === 'string' ? data.email : '',
+            senderPhone: typeof data.phone === 'string' ? data.phone : '',
+            companyOrType: String(data.businessName || data.company || data.projectType || data.propertyType || ''),
+            location: String(data.projectLocation || data.citiesServed || data.stateServed || data.states || ''),
+            summary: String(data.projectDetails || data.notes || data.workNeeded || data.trades || ''),
+            payload: data,
+          });
+
       const message = renewal
         ? {
             subject: 'TAYCO: document renewal needs review',
             text: 'A document renewal needs review in your TAYCO portal.\nReference: ' + referenceId + '\nExpiry: ' + expiresAt + '\nSign in to review the current status. No document is attached.',
           }
         : {
-            subject: 'TAYCO: new ' + row.kind + ' request (' + String(data.fullName || data.businessName || referenceId) + ')',
+            subject:
+              'TAYCO [' +
+              (webClassification ? `${webClassification.label} · ${webClassification.priority.toUpperCase()}` : row.kind) +
+              ']: new ' +
+              row.kind +
+              ' request (' +
+              String(data.fullName || data.businessName || referenceId) +
+              ')',
             text:
               'A new request is saved in your TAYCO Admin Console.\n' +
               'Reference: ' + referenceId + '\n' +
+              (webClassification
+                ? 'Classification: ' +
+                  webClassification.label +
+                  ' (' +
+                  webClassification.priority.toUpperCase() +
+                  ' priority, ' +
+                  webClassification.confidencePct +
+                  '%)\n' +
+                  (webClassification.reasons.length > 0 ? 'Signals: ' + webClassification.reasons.join(', ') + '\n' : '')
+                : '') +
               'Type: ' + row.kind + '\n' +
               'Contact: ' + String(data.fullName || data.businessName || 'Website request') + '\n' +
               (data.email ? 'Email: ' + String(data.email) + '\n' : '') +
@@ -199,6 +235,317 @@ export async function dispatchPendingNotificationsInline(
     return res.delivered > 0 ? 'sent' : 'pending';
   } catch {
     return 'pending';
+  }
+}
+
+const SIMPLE_EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function buildTaycoBrandedHtml(input: {
+  eyebrow: string;
+  heading: string;
+  bodyText: string;
+  shortRef: string;
+  replyToEmail: string;
+}): string {
+  const paragraphs = input.bodyText
+    .replace(/\r\n/g, '\n')
+    .split(/\n{2,}/)
+    .map((block) => block.trim())
+    .filter(Boolean)
+    .map(
+      (block) =>
+        `<p style="margin:0 0 14px 0;color:#1e293b;font-size:15px;line-height:1.6;">${escapeHtml(block).replaceAll('\n', '<br />')}</p>`,
+    )
+    .join('\n');
+
+  return [
+    '<!DOCTYPE html>',
+    '<html lang="en">',
+    '<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head>',
+    '<body style="margin:0;padding:24px;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;">',
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;margin:0 auto;background-color:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;">',
+    '<tr><td style="background-color:#081528;padding:22px 28px;border-bottom:3px solid #eab869;">',
+    `<div style="font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:#eab869;">${escapeHtml(input.eyebrow)}</div>`,
+    `<div style="margin-top:6px;font-size:20px;font-weight:800;color:#ffffff;">${escapeHtml(input.heading)}</div>`,
+    '</td></tr>',
+    `<tr><td style="padding:26px 28px;">${paragraphs}</td></tr>`,
+    '<tr><td style="background-color:#f8fafc;padding:16px 28px;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;line-height:1.5;">',
+    `<div>TAYCO LLC &middot; Turnkey Commercial &amp; Roofing Execution &middot; <a href="mailto:${escapeHtml(input.replyToEmail)}" style="color:#0f294d;text-decoration:none;">${escapeHtml(input.replyToEmail)}</a></div>`,
+    `<div style="margin-top:4px;font-family:monospace;font-size:11px;color:#94a3b8;">[Ref: ${escapeHtml(input.shortRef)}]</div>`,
+    '</td></tr>',
+    '</table>',
+    '</body>',
+    '</html>',
+  ].join('\n');
+}
+
+export interface SubmissionAutoAckInput extends ClassifySubmissionInput {
+  senderEmail: string;
+  sendStalwart?: typeof sendStalwartEmail;
+}
+
+export interface SubmissionAutoAckResult {
+  ok: boolean;
+  skipped?: boolean;
+  reason?: string;
+  providerId?: string;
+  classification: SubmissionClassification;
+  error?: string;
+}
+
+/**
+ * Sends an automatic confirmation email (Auto-ACK) to real leads, vendors, and investors.
+ * Automatically skips outreach_spam and internal_test. Never throws.
+ */
+export async function sendSubmissionAutoAck(input: SubmissionAutoAckInput): Promise<SubmissionAutoAckResult> {
+  const classification = classifyWebsiteSubmission(input);
+  if (!classification.isAutoAckEligible) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: classification.category,
+      classification,
+    };
+  }
+
+  const toEmail = (input.senderEmail || '').trim().toLowerCase();
+  if (!SIMPLE_EMAIL_RE.test(toEmail)) {
+    return {
+      ok: false,
+      skipped: true,
+      reason: 'invalid_recipient',
+      classification,
+    };
+  }
+
+  const sendFn = input.sendStalwart ?? sendStalwartEmail;
+  if (!input.sendStalwart && !isStalwartConfigured()) {
+    return {
+      ok: false,
+      skipped: true,
+      reason: 'smtp_not_configured',
+      classification,
+    };
+  }
+
+  const fromEmail = process.env.TAYCO_EMAIL_FROM?.trim() || 'info@tayco.llc';
+  const replyToEmail = process.env.TAYCO_REPLY_TO_EMAIL?.trim() || 'info@tayco.llc';
+  const shortRef = (input.id || 'REQUEST').slice(0, 8).toUpperCase();
+  const recipientName = (input.senderName || '').trim() || 'there';
+  const summaryLines = [
+    `Reference ID: ${shortRef}`,
+    `Inquiry Category: ${classification.label}`,
+    ...(input.companyOrType ? [`Company / Scope: ${input.companyOrType}`] : []),
+    ...(input.location ? [`Location: ${input.location}`] : []),
+  ];
+
+  const categoryFollowup =
+    classification.category === 'vendor_subcontractor'
+      ? 'Our operations and vendor onboarding team will review your capabilities and follow up within 24 business hours with next steps for COI/W-9 onboarding.'
+      : classification.category === 'investor_partner'
+        ? 'Our executive team has received your inquiry and will reach out within 24 business hours to coordinate a brief overview call.'
+        : 'Our estimating team is reviewing your project scope and will follow up within 24 business hours to coordinate a scoping call or site inspection.';
+
+  const plainBody = [
+    `Hi ${recipientName},`,
+    '',
+    'Thank you for contacting TAYCO LLC. We have received your submission and logged it with our team.',
+    '',
+    summaryLines.join('\n'),
+    '',
+    categoryFollowup,
+    '',
+    `If you have additional details, drawings, or urgent timing, simply reply to this email (${replyToEmail}).`,
+    '',
+    'Best regards,',
+    'TAYCO LLC',
+    `${replyToEmail} | https://tayco.llc`,
+    '',
+    `[Ref: ${shortRef}]`,
+  ].join('\n');
+
+  const html = buildTaycoBrandedHtml({
+    eyebrow: 'TAYCO LLC · Request Confirmation',
+    heading: 'We Received Your Inquiry',
+    bodyText: plainBody.replace(new RegExp(`\\n*\\[Ref: ${shortRef}\\]$`), ''),
+    shortRef,
+    replyToEmail,
+  });
+
+  try {
+    const result = await sendFn({
+      from: fromEmail,
+      to: toEmail,
+      replyTo: replyToEmail,
+      subject: `We received your request — TAYCO LLC [Ref: ${shortRef}]`,
+      text: plainBody,
+      html,
+      headers: {
+        'Auto-Submitted': 'auto-replied',
+        'X-TAYCO-Reference': shortRef,
+      },
+    });
+    return {
+      ok: true,
+      providerId: result.messageId || result.queueId,
+      classification,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'smtp_error';
+    console.error('TAYCO submission auto-ack failed', {
+      referenceId: input.id,
+      category: classification.category,
+      error: message,
+    });
+    return {
+      ok: false,
+      error: message,
+      classification,
+    };
+  }
+}
+
+export interface AdminSubmissionReplyInput {
+  submissionId: string;
+  toEmail: string;
+  toName?: string;
+  subject: string;
+  bodyText: string;
+  fromEmail?: string;
+  replyTo?: string;
+  sendStalwart?: typeof sendStalwartEmail;
+}
+
+export interface AdminSubmissionReplyResult {
+  ok: boolean;
+  fromEmail: string;
+  replyTo: string;
+  providerId?: string;
+  error?: string;
+}
+
+/**
+ * Sends a direct admin reply from the TAYCO Portal via Stalwart SMTP with plain-text + branded HTML.
+ */
+export async function sendAdminSubmissionReply(
+  input: AdminSubmissionReplyInput,
+): Promise<AdminSubmissionReplyResult> {
+  const fromEmail = (input.fromEmail || process.env.TAYCO_EMAIL_FROM || 'info@tayco.llc').trim();
+  const replyTo = (input.replyTo || process.env.TAYCO_REPLY_TO_EMAIL || 'info@tayco.llc').trim();
+  const toEmail = (input.toEmail || '').trim().toLowerCase();
+
+  if (!SIMPLE_EMAIL_RE.test(toEmail)) {
+    return { ok: false, fromEmail, replyTo, error: 'Recipient email address is invalid.' };
+  }
+  const sendFn = input.sendStalwart ?? sendStalwartEmail;
+  if (!input.sendStalwart && !isStalwartConfigured()) {
+    return { ok: false, fromEmail, replyTo, error: 'Stalwart SMTP is not configured.' };
+  }
+
+  const shortRef = input.submissionId.slice(0, 8).toUpperCase();
+  const cleanBody = input.bodyText.trim();
+  const refFooter = `[Ref: ${shortRef}]`;
+  const textWithRef = cleanBody.includes(refFooter) ? cleanBody : `${cleanBody}\n\n--\nTAYCO LLC | ${replyTo}\n${refFooter}`;
+  const html = buildTaycoBrandedHtml({
+    eyebrow: 'TAYCO LLC · Direct Response',
+    heading: input.subject.trim(),
+    bodyText: cleanBody,
+    shortRef,
+    replyToEmail: replyTo,
+  });
+
+  try {
+    const result = await sendFn({
+      from: fromEmail,
+      to: toEmail,
+      replyTo,
+      subject: input.subject.trim(),
+      text: textWithRef,
+      html,
+      headers: {
+        'X-TAYCO-Reference': shortRef,
+      },
+    });
+    return {
+      ok: true,
+      fromEmail,
+      replyTo,
+      providerId: result.messageId || result.queueId,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to send reply via SMTP.';
+    console.error('TAYCO admin reply failed', {
+      submissionId: input.submissionId,
+      error: message,
+    });
+    return {
+      ok: false,
+      fromEmail,
+      replyTo,
+      error: message,
+    };
+  }
+}
+
+/**
+ * Best-effort admin email alert when a non-spam/non-test inbound email enters via webhook.
+ */
+export async function notifyAdminInboundEmail(
+  submission: WebsiteSubmissionItem,
+  control: { sendStalwart?: typeof sendStalwartEmail } = {},
+): Promise<{ notified: boolean; skipped?: boolean; providerId?: string; error?: string }> {
+  const { classification } = submission;
+  if (classification.category === 'outreach_spam' || classification.category === 'internal_test') {
+    return { notified: false, skipped: true };
+  }
+  const recipients = parseNotifyRecipients();
+  const sendFn = control.sendStalwart ?? sendStalwartEmail;
+  if (recipients.length === 0 || (!control.sendStalwart && !isStalwartConfigured())) {
+    return { notified: false, skipped: true };
+  }
+  const fromEmail = process.env.TAYCO_EMAIL_FROM?.trim() || 'info@tayco.llc';
+  const shortRef = submission.id.slice(0, 8).toUpperCase();
+  const subject = `TAYCO [${classification.label} · ${classification.priority.toUpperCase()}]: inbound email from ${submission.senderName || submission.senderEmail}`;
+  const text = [
+    'A new inbound email has been classified in your TAYCO Admin Inbox.',
+    `Reference: ${submission.id}`,
+    `Classification: ${classification.label} (${classification.priority.toUpperCase()} priority, ${classification.confidencePct}%)`,
+    ...(classification.reasons.length > 0 ? [`Signals: ${classification.reasons.join(', ')}`] : []),
+    `From: ${submission.senderName} <${submission.senderEmail}>`,
+    `To: ${submission.location || 'info@tayco.llc'}`,
+    `Subject: ${submission.companyOrType || '(No subject)'}`,
+    '',
+    submission.summary.slice(0, 1000),
+    '',
+    `Sign in to your TAYCO Portal to review and reply directly. [Ref: ${shortRef}]`,
+  ].join('\n');
+
+  try {
+    const res = await sendFn({
+      from: fromEmail,
+      to: recipients,
+      replyTo: submission.senderEmail,
+      subject,
+      text,
+      headers: { 'X-TAYCO-Reference': shortRef },
+    });
+    return { notified: true, providerId: res.messageId || res.queueId };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'smtp_error';
+    console.error('TAYCO inbound email admin notify failed', {
+      submissionId: submission.id,
+      error: message,
+    });
+    return { notified: false, error: message };
   }
 }
 
