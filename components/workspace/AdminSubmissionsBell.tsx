@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { referencesFromPayload } from "@/lib/reference-images";
 import { AdminReferenceImages } from "@/components/EstimateReferences";
 import type { WebsiteSubmissionItem } from "@/lib/erp";
+import type { PublicMailChannel } from "@/lib/mail-channels";
 import {
   CATEGORY_LABELS,
   SUBMISSION_CATEGORIES,
@@ -11,6 +12,175 @@ import {
   type SubmissionPriority,
 } from "@/lib/inbox-classifier";
 import type { ThreatAssessment, ThreatVerdict } from "@/lib/threat-scanner";
+
+const FALLBACK_PUBLIC_CHANNELS: PublicMailChannel[] = [
+  {
+    id: "tayco",
+    displayName: "TAYCO LLC",
+    shortLabel: "TAYCO",
+    domain: "tayco.llc",
+    fromEmail: "info@tayco.llc",
+    replyToEmail: "info@tayco.llc",
+    allowedDomains: ["tayco.llc", "taycollc.com", "tayroofing.org", "taycoturnkey.com"],
+    allowedAddresses: [
+      "info@tayco.llc",
+      "vendors@tayco.llc",
+      "estimating@tayco.llc",
+      "general@tayco.llc",
+      "sales@tayco.llc",
+      "support@tayco.llc",
+      "postmaster@tayco.llc",
+      "randolf@tayco.llc",
+      "noreply@tayco.llc",
+    ],
+    refPrefix: "TY",
+    tagline: "Turnkey Commercial & Roofing Execution",
+    websiteUrl: "https://tayco.llc",
+    smtpAuthConfigured: true,
+    theme: {
+      accentKey: "amber",
+      headerBgHex: "#081528",
+      headerBorderHex: "#eab869",
+      eyebrowHex: "#eab869",
+      badgeClass: "border-amber-300/60 bg-amber-400/15 text-amber-100",
+      cardBorderClass: "border-amber-300/40 border-l-[#eab869]",
+      composerBorderClass: "border-[#eab869]/55 bg-[#071326]",
+      primaryBtnClass: "bg-[#eab869] text-[#070e1a] hover:bg-amber-200",
+      pillActiveClass: "border-[#eab869] bg-[#eab869]/20 text-amber-100",
+    },
+  },
+  {
+    id: "taysupply",
+    displayName: "TaySupply",
+    shortLabel: "TaySupply",
+    domain: "taysupply.com",
+    fromEmail: "info@taysupply.com",
+    replyToEmail: "info@taysupply.com",
+    allowedDomains: ["taysupply.com"],
+    allowedAddresses: [
+      "info@taysupply.com",
+      "sales@taysupply.com",
+      "support@taysupply.com",
+      "postmaster@taysupply.com",
+    ],
+    refPrefix: "TS",
+    tagline: "Commercial Materials & Supply Fulfillment",
+    websiteUrl: "https://taysupply.com",
+    smtpAuthConfigured: true,
+    theme: {
+      accentKey: "cyan",
+      headerBgHex: "#06232b",
+      headerBorderHex: "#22d3ee",
+      eyebrowHex: "#22d3ee",
+      badgeClass: "border-cyan-300/60 bg-cyan-400/15 text-cyan-100",
+      cardBorderClass: "border-cyan-400/45 border-l-cyan-400",
+      composerBorderClass: "border-cyan-400/60 bg-[#051a24]",
+      primaryBtnClass: "bg-cyan-400 text-[#041821] hover:bg-cyan-300",
+      pillActiveClass: "border-cyan-400 bg-cyan-400/20 text-cyan-100",
+    },
+  },
+];
+
+function buildChannelsList(
+  provided: PublicMailChannel[] | undefined,
+  submissions: WebsiteSubmissionItem[]
+): PublicMailChannel[] {
+  const base = provided && provided.length > 0 ? provided : FALLBACK_PUBLIC_CHANNELS;
+  const map = new Map<string, PublicMailChannel>();
+  for (const ch of base) {
+    map.set(ch.id, ch);
+  }
+  for (const item of submissions) {
+    const brandId = (item.brandId || "tayco").trim().toLowerCase() || "tayco";
+    if (!map.has(brandId)) {
+      const mailbox = (item.recipientMailbox || item.location || "").trim().toLowerCase();
+      const domainMatch = mailbox.match(/@([a-z0-9.-]+\.[a-z]{2,})/i);
+      const domain = domainMatch?.[1] || `${brandId}.com`;
+      map.set(brandId, {
+        id: brandId,
+        displayName: brandId.toUpperCase(),
+        shortLabel: brandId.toUpperCase(),
+        domain,
+        fromEmail: `info@${domain}`,
+        replyToEmail: `info@${domain}`,
+        allowedDomains: [domain],
+        allowedAddresses: [`info@${domain}`],
+        refPrefix: brandId.toUpperCase(),
+        tagline: brandId.toUpperCase(),
+        websiteUrl: `https://${domain}`,
+        smtpAuthConfigured: false,
+        theme: {
+          accentKey: "emerald",
+          headerBgHex: "#06251d",
+          headerBorderHex: "#34d399",
+          eyebrowHex: "#34d399",
+          badgeClass: "border-emerald-300/60 bg-emerald-400/15 text-emerald-100",
+          cardBorderClass: "border-emerald-400/45 border-l-emerald-400",
+          composerBorderClass: "border-emerald-400/60 bg-[#051f18]",
+          primaryBtnClass: "bg-emerald-400 text-[#031912] hover:bg-emerald-300",
+          pillActiveClass: "border-emerald-400 bg-emerald-400/20 text-emerald-100",
+        },
+      });
+    }
+  }
+  return [...map.values()];
+}
+
+function resolveChannelForItem(
+  item: WebsiteSubmissionItem,
+  channels: PublicMailChannel[]
+): PublicMailChannel {
+  const explicit = (item.brandId || "").trim().toLowerCase();
+  if (explicit) {
+    const match = channels.find((c) => c.id === explicit);
+    if (match) return match;
+  }
+  const mailbox = (item.recipientMailbox || (item.formKind === "email" ? item.location : "") || "").toLowerCase();
+  for (const ch of channels) {
+    if (ch.allowedDomains.some((dom) => mailbox.includes(`@${dom}`))) {
+      return ch;
+    }
+  }
+  return channels[0] || FALLBACK_PUBLIC_CHANNELS[0];
+}
+
+function resolveDefaultFromForChannel(
+  channel: PublicMailChannel,
+  recipientMailbox?: string | null
+): string {
+  const raw = (recipientMailbox || "").trim().toLowerCase();
+  const matches = raw.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || [];
+  for (const addr of matches) {
+    const lower = addr.toLowerCase();
+    const dom = lower.split("@")[1] || "";
+    if (
+      (channel.allowedAddresses.includes(lower) ||
+        channel.allowedDomains.includes(dom) ||
+        dom === channel.domain) &&
+      !lower.startsWith("noreply@") &&
+      !lower.startsWith("postmaster@")
+    ) {
+      return lower;
+    }
+  }
+  return channel.fromEmail;
+}
+
+function getChannelSenderOptions(
+  channel: PublicMailChannel,
+  recipientMailbox?: string | null
+): string[] {
+  const set = new Set<string>();
+  const preferred = resolveDefaultFromForChannel(channel, recipientMailbox);
+  if (preferred) set.add(preferred);
+  if (channel.fromEmail) set.add(channel.fromEmail);
+  for (const addr of channel.allowedAddresses) {
+    if (addr && !addr.startsWith("postmaster@") && !addr.startsWith("noreply@")) {
+      set.add(addr);
+    }
+  }
+  return [...set];
+}
 
 const FORM_BADGE: Record<
   WebsiteSubmissionItem["formKind"],
@@ -132,6 +302,10 @@ type ReplyDraftState = {
   open: boolean;
   subject: string;
   body: string;
+  channelId: string;
+  fromEmail: string;
+  unlockCrossBrand: boolean;
+  confirmCrossBrand: boolean;
   sending: boolean;
   error: string | null;
   success: string | null;
@@ -154,20 +328,29 @@ function formatTime(iso: string) {
 
 export function AdminSubmissionsBell({
   submissions,
+  mailChannels,
   onUpdated,
   onOpenInbox,
 }: {
   submissions: WebsiteSubmissionItem[];
-  onUpdated: (next: WebsiteSubmissionItem[]) => void;
+  mailChannels?: PublicMailChannel[];
+  onUpdated: (next: WebsiteSubmissionItem[], nextChannels?: PublicMailChannel[]) => void;
   onOpenInbox: (focusId?: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [bellBrandFilter, setBellBrandFilter] = useState<string>("all");
   const [busyId, setBusyId] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const channels = buildChannelsList(mailChannels, submissions);
   const unread = submissions.filter((s) => s.status === "unread");
   const unreadCount = unread.length;
-  const recent = submissions.filter((s) => s.status !== "archived").slice(0, 8);
+  const scopedSubmissions =
+    bellBrandFilter === "all"
+      ? submissions
+      : submissions.filter((s) => resolveChannelForItem(s, channels).id === bellBrandFilter);
+  const scopedUnreadCount = scopedSubmissions.filter((s) => s.status === "unread").length;
+  const recent = scopedSubmissions.filter((s) => s.status !== "archived").slice(0, 8);
 
   useEffect(() => {
     if (!open) return;
@@ -199,11 +382,18 @@ export function AdminSubmissionsBell({
       const res = await fetch("/api/admin/submissions", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, id }),
+        body: JSON.stringify({
+          action,
+          id,
+          ...(action === "mark_all_read" && bellBrandFilter !== "all" ? { brandId: bellBrandFilter } : {}),
+        }),
       });
       const data = await res.json();
       if (res.ok && Array.isArray(data.websiteSubmissions)) {
-        onUpdated(data.websiteSubmissions);
+        onUpdated(
+          data.websiteSubmissions,
+          Array.isArray(data.mailChannels) ? data.mailChannels : undefined
+        );
       }
     } catch {
       // Non-fatal UI error; state remains intact
@@ -294,7 +484,7 @@ export function AdminSubmissionsBell({
                   : "All inbox submissions have been reviewed."}
               </p>
             </div>
-            {unreadCount > 0 && (
+            {scopedUnreadCount > 0 && (
               <button
                 type="button"
                 disabled={busyId === "mark_all_read"}
@@ -306,17 +496,55 @@ export function AdminSubmissionsBell({
             )}
           </div>
 
+          {channels.length > 1 && (
+            <div className="mt-2.5 flex flex-wrap gap-1.5" data-testid="bell-brand-switcher">
+              <button
+                type="button"
+                onClick={() => setBellBrandFilter("all")}
+                className={
+                  "rounded-lg border px-2 py-1 text-[10px] font-bold transition cursor-pointer " +
+                  (bellBrandFilter === "all"
+                    ? "border-[#eab869] bg-[#eab869]/20 text-amber-100"
+                    : "border-slate-700 bg-[#0b182e] text-slate-300 hover:border-slate-500")
+                }
+              >
+                All ({unreadCount} new)
+              </button>
+              {channels.map((ch) => {
+                const chUnread = submissions.filter(
+                  (s) => s.status === "unread" && resolveChannelForItem(s, channels).id === ch.id
+                ).length;
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => setBellBrandFilter(ch.id)}
+                    className={
+                      "rounded-lg border px-2 py-1 text-[10px] font-bold transition cursor-pointer " +
+                      (bellBrandFilter === ch.id
+                        ? ch.theme.pillActiveClass
+                        : "border-slate-700 bg-[#0b182e] text-slate-300 hover:border-slate-500")
+                    }
+                  >
+                    {ch.shortLabel} ({chUnread})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="mt-3 max-h-[360px] space-y-2.5 overflow-y-auto pr-1">
             {recent.length === 0 ? (
               <p className="rounded-xl border border-dashed border-slate-700 bg-[#0b1b33]/60 px-4 py-6 text-center text-xs text-slate-400">
-                No website form or email messages received yet. Submissions from{" "}
+                No website form or email messages in this view yet. Submissions from{" "}
                 <code className="text-amber-200">/estimate</code>,{" "}
                 <code className="text-amber-200">/investor</code>,{" "}
                 <code className="text-amber-200">/vendor-application</code> and
-                inbound TAYCO email appear here immediately.
+                inbound brand emails appear here immediately.
               </p>
             ) : (
               recent.map((item) => {
+                const ch = resolveChannelForItem(item, channels);
                 const meta = FORM_BADGE[item.formKind] || FORM_BADGE.estimate;
                 const cat = item.classification?.category
                   ? CATEGORY_BADGE[item.classification.category]
@@ -337,12 +565,20 @@ export function AdminSubmissionsBell({
                       (threatVerdict === "quarantined"
                         ? "border-l-4 border-rose-500/70 border-l-rose-500 bg-rose-950/35"
                         : isUnread
-                          ? "border-l-4 border-amber-300/45 border-l-[#eab869] bg-[#102342]"
+                          ? `border-l-4 ${ch.theme.cardBorderClass} bg-[#102342]`
                           : "border-slate-700/70 bg-[#0b182e]/80")
                     }
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={
+                            "rounded-md border px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider " +
+                            ch.theme.badgeClass
+                          }
+                        >
+                          {ch.shortLabel}
+                        </span>
                         {threatVerdict !== "clean" && (
                           <span
                             className={
@@ -471,22 +707,47 @@ export function AdminSubmissionsBell({
 
 export function AdminSubmissionsInbox({
   submissions,
+  mailChannels,
   focusId,
   onUpdated,
 }: {
   submissions: WebsiteSubmissionItem[];
+  mailChannels?: PublicMailChannel[];
   focusId?: string | null;
-  onUpdated: (next: WebsiteSubmissionItem[]) => void;
+  onUpdated: (next: WebsiteSubmissionItem[], nextChannels?: PublicMailChannel[]) => void;
 }) {
+  const [brandFilter, setBrandFilter] = useState<string>("all");
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [search, setSearch] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, ReplyDraftState>>({});
 
-  const active = submissions.filter((s) => s.status !== "archived");
-  const unreadCount = submissions.filter((s) => s.status === "unread").length;
-  const archivedCount = submissions.filter((s) => s.status === "archived").length;
+  const channels = buildChannelsList(mailChannels, submissions);
+  const activeBrandChannel =
+    brandFilter === "all" ? null : channels.find((c) => c.id === brandFilter) ?? null;
+
+  useEffect(() => {
+    if (!focusId || brandFilter === "all") return;
+    const focused = submissions.find((s) => s.id === focusId);
+    if (!focused) return;
+    const focusedChannel = resolveChannelForItem(focused, channels);
+    if (focusedChannel.id !== brandFilter) {
+      setBrandFilter(focusedChannel.id);
+    }
+  }, [focusId, brandFilter, submissions, channels]);
+
+  const brandScopedSubmissions =
+    brandFilter === "all"
+      ? submissions
+      : submissions.filter((s) => resolveChannelForItem(s, channels).id === brandFilter);
+
+  const totalActiveCount = submissions.filter((s) => s.status !== "archived").length;
+  const totalUnreadCount = submissions.filter((s) => s.status === "unread").length;
+
+  const active = brandScopedSubmissions.filter((s) => s.status !== "archived");
+  const unreadCount = brandScopedSubmissions.filter((s) => s.status === "unread").length;
+  const archivedCount = brandScopedSubmissions.filter((s) => s.status === "archived").length;
   const clientCount = active.filter(
     (s) => s.classification?.category === "client_lead"
   ).length;
@@ -512,7 +773,7 @@ export function AdminSubmissionsInbox({
   const activeNoiseCount = spamCount + testCount;
 
   const term = search.trim().toLowerCase();
-  const visible = submissions.filter((item) => {
+  const visible = brandScopedSubmissions.filter((item) => {
     if (filter === "archived") {
       if (item.status !== "archived") return false;
     } else {
@@ -535,12 +796,16 @@ export function AdminSubmissionsInbox({
     }
     if (!term) return true;
     const itemThreat = getItemThreat(item);
+    const itemChannel = resolveChannelForItem(item, channels);
     return [
       item.senderName,
       item.senderEmail,
       item.senderPhone,
       item.companyOrType,
       item.location,
+      item.recipientMailbox || "",
+      itemChannel.displayName,
+      itemChannel.domain,
       item.summary,
       item.id,
       item.classification?.label || "",
@@ -561,7 +826,10 @@ export function AdminSubmissionsInbox({
       });
       const data = await res.json();
       if (res.ok && Array.isArray(data.websiteSubmissions)) {
-        onUpdated(data.websiteSubmissions);
+        onUpdated(
+          data.websiteSubmissions,
+          Array.isArray(data.mailChannels) ? data.mailChannels : undefined
+        );
         if (payload.action === "archive_spam" && typeof data.archivedCount === "number") {
           setBannerMessage(
             `Archived ${data.archivedCount} spam / internal test item${data.archivedCount === 1 ? "" : "s"}.`
@@ -576,6 +844,8 @@ export function AdminSubmissionsInbox({
   }
 
   function toggleComposer(item: WebsiteSubmissionItem) {
+    const itemChannel = resolveChannelForItem(item, channels);
+    const defaultFrom = resolveDefaultFromForChannel(itemChannel, item.recipientMailbox);
     setDrafts((prev) => {
       const existing = prev[item.id];
       if (existing) {
@@ -590,8 +860,12 @@ export function AdminSubmissionsInbox({
           open: true,
           subject:
             item.classification?.suggestedReply?.subject ||
-            `TAYCO Response (${item.id.slice(0, 8).toUpperCase()})`,
+            `${itemChannel.shortLabel} Response (${item.id.slice(0, 8).toUpperCase()})`,
           body: item.classification?.suggestedReply?.body || "",
+          channelId: itemChannel.id,
+          fromEmail: defaultFrom,
+          unlockCrossBrand: false,
+          confirmCrossBrand: false,
           sending: false,
           error: null,
           success: null,
@@ -600,7 +874,7 @@ export function AdminSubmissionsInbox({
     });
   }
 
-  function updateDraftField(id: string, field: "subject" | "body", value: string) {
+  function updateDraftField(id: string, field: "subject" | "body" | "fromEmail", value: string) {
     setDrafts((prev) => {
       const current = prev[id];
       if (!current) return prev;
@@ -622,6 +896,20 @@ export function AdminSubmissionsInbox({
       return;
     }
 
+    const itemChannel = resolveChannelForItem(item, channels);
+    const selectedChannel = channels.find((c) => c.id === draft.channelId) ?? itemChannel;
+    const isCrossBrand = selectedChannel.id !== itemChannel.id;
+    if (isCrossBrand && !draft.confirmCrossBrand) {
+      setDrafts((prev) => ({
+        ...prev,
+        [item.id]: {
+          ...draft,
+          error: `Cross-brand safeguard: check the confirmation box before sending as ${selectedChannel.displayName} on a ${itemChannel.displayName} message.`,
+        },
+      }));
+      return;
+    }
+
     setDrafts((prev) => ({
       ...prev,
       [item.id]: { ...draft, sending: true, error: null, success: null },
@@ -635,6 +923,9 @@ export function AdminSubmissionsInbox({
           id: item.id,
           subject: draft.subject.trim(),
           body: draft.body.trim(),
+          fromChannelId: selectedChannel.id,
+          fromEmail: draft.fromEmail,
+          confirmCrossBrand: isCrossBrand ? draft.confirmCrossBrand : false,
         }),
       });
       const data = await res.json();
@@ -650,7 +941,10 @@ export function AdminSubmissionsInbox({
         return;
       }
       if (Array.isArray(data.websiteSubmissions)) {
-        onUpdated(data.websiteSubmissions);
+        onUpdated(
+          data.websiteSubmissions,
+          Array.isArray(data.mailChannels) ? data.mailChannels : undefined
+        );
       }
       setDrafts((prev) => ({
         ...prev,
@@ -658,9 +952,13 @@ export function AdminSubmissionsInbox({
           open: false,
           subject: item.classification?.suggestedReply?.subject || draft.subject,
           body: item.classification?.suggestedReply?.body || "",
+          channelId: itemChannel.id,
+          fromEmail: resolveDefaultFromForChannel(itemChannel, item.recipientMailbox),
+          unlockCrossBrand: false,
+          confirmCrossBrand: false,
           sending: false,
           error: null,
-          success: `Reply sent to ${item.senderEmail} via TAYCO Mail.`,
+          success: `Reply sent to ${item.senderEmail} from ${data.reply?.fromEmail || draft.fromEmail} (${selectedChannel.displayName}).`,
         },
       }));
     } catch {
@@ -684,20 +982,25 @@ export function AdminSubmissionsInbox({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full border border-[#eab869]/45 bg-[#eab869]/15 px-3 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[#eab869]">
-              Admin-Only Classified Inbox
+              Multi-Brand Segregated Inbox
             </span>
             <span className="rounded-full border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
-              🔒 SQLite WAL + AES-256-GCM + Stalwart Direct Reply
+              🔒 SQLite WAL + AES-256-GCM + Brand Identity Lock
             </span>
           </div>
           <h3 className="mt-2 text-xl font-black text-white">
-            Website Form Submissions &amp; Unified Email Inbox
+            Website Form Submissions &amp; Segregated Email Channels
           </h3>
           <p className="mt-1 text-xs text-slate-300">
-            Automatically classifies leads, trade partners, investors, cold outreach spam, and internal tests across{" "}
-            <code className="text-amber-200">/estimate</code>,{" "}
-            <code className="text-amber-200">/investor</code>,{" "}
-            <code className="text-amber-200">/vendor-application</code>, and inbound TAYCO email. Reply directly from the portal with full audit history.
+            Switch cleanly between{" "}
+            {channels.map((c, idx) => (
+              <span key={c.id}>
+                {idx > 0 ? ", " : ""}
+                <strong className="text-white">{c.displayName}</strong>{" "}
+                <code className="text-amber-200">({c.domain})</code>
+              </span>
+            ))}
+            . Every message stays locked to its receiving brand so replies always go out from the matching domain.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -706,12 +1009,20 @@ export function AdminSubmissionsInbox({
               type="button"
               data-testid="admin-archive-spam-btn"
               disabled={busyId === "archive_spam"}
-              onClick={() => void patchSubmission({ action: "archive_spam" }, "archive_spam")}
+              onClick={() =>
+                void patchSubmission(
+                  {
+                    action: "archive_spam",
+                    ...(brandFilter !== "all" ? { brandId: brandFilter } : {}),
+                  },
+                  "archive_spam"
+                )
+              }
               className="rounded-xl border border-rose-400/50 bg-rose-500/15 px-4 py-2.5 text-xs font-extrabold text-rose-100 hover:bg-rose-500/25 disabled:opacity-50 cursor-pointer"
             >
               {busyId === "archive_spam"
                 ? "Archiving…"
-                : `Archive Spam (${activeNoiseCount})`}
+                : `Archive ${activeBrandChannel ? `${activeBrandChannel.shortLabel} ` : ""}Spam (${activeNoiseCount})`}
             </button>
           )}
           {unreadCount > 0 && (
@@ -719,16 +1030,94 @@ export function AdminSubmissionsInbox({
               type="button"
               disabled={busyId === "mark_all_read"}
               onClick={() =>
-                void patchSubmission({ action: "mark_all_read" }, "mark_all_read")
+                void patchSubmission(
+                  {
+                    action: "mark_all_read",
+                    ...(brandFilter !== "all" ? { brandId: brandFilter } : {}),
+                  },
+                  "mark_all_read"
+                )
               }
               className="rounded-xl bg-[#eab869] px-4 py-2.5 text-xs font-extrabold text-[#070e1a] hover:bg-amber-200 disabled:opacity-50 cursor-pointer"
             >
               {busyId === "mark_all_read"
                 ? "Updating…"
-                : `Mark all ${unreadCount} unread as read`}
+                : `Mark all ${unreadCount} ${activeBrandChannel ? `${activeBrandChannel.shortLabel} ` : ""}unread as read`}
             </button>
           )}
         </div>
+      </div>
+
+      {/* Brand Channel Quick Switcher */}
+      <div
+        data-testid="inbox-brand-switcher"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-700/80 bg-[#081528]/90 p-3.5"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mr-1 font-mono text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Brand Workspace:
+          </span>
+          <button
+            type="button"
+            data-testid="brand-switch-all"
+            onClick={() => setBrandFilter("all")}
+            className={
+              "inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition cursor-pointer " +
+              (brandFilter === "all"
+                ? "border-[#eab869] bg-[#eab869]/20 text-amber-100"
+                : "border-slate-700 bg-[#09172b] text-slate-300 hover:border-slate-500")
+            }
+          >
+            <span>All Brands ({totalActiveCount})</span>
+            {totalUnreadCount > 0 && (
+              <span className="rounded-full bg-rose-500 px-1.5 py-0.5 font-mono text-[10px] font-black text-white">
+                {totalUnreadCount}
+              </span>
+            )}
+          </button>
+          {channels.map((ch) => {
+            const chItems = submissions.filter(
+              (s) => resolveChannelForItem(s, channels).id === ch.id
+            );
+            const chActive = chItems.filter((s) => s.status !== "archived").length;
+            const chUnread = chItems.filter((s) => s.status === "unread").length;
+            const selected = brandFilter === ch.id;
+            return (
+              <button
+                key={ch.id}
+                type="button"
+                data-testid={`brand-switch-${ch.id}`}
+                onClick={() => setBrandFilter(ch.id)}
+                className={
+                  "inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition cursor-pointer " +
+                  (selected
+                    ? ch.theme.pillActiveClass
+                    : "border-slate-700 bg-[#09172b] text-slate-300 hover:border-slate-500")
+                }
+              >
+                <span>
+                  {ch.shortLabel} · <span className="font-mono text-[11px] opacity-85">{ch.domain}</span> ({chActive})
+                </span>
+                {chUnread > 0 && (
+                  <span className="rounded-full bg-rose-500 px-1.5 py-0.5 font-mono text-[10px] font-black text-white">
+                    {chUnread}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {activeBrandChannel && (
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+            <span className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold ${activeBrandChannel.theme.badgeClass}`}>
+              Locked: {activeBrandChannel.fromEmail}
+            </span>
+            <span className="hidden sm:inline text-slate-400">
+              Mailboxes: {activeBrandChannel.allowedAddresses.join(", ")}
+            </span>
+          </div>
+        )}
       </div>
 
       {bannerMessage && (
@@ -854,6 +1243,16 @@ export function AdminSubmissionsInbox({
       ) : (
         <div className="space-y-4">
           {visible.map((item) => {
+            const itemChannel = resolveChannelForItem(item, channels);
+            const draftChannel =
+              (drafts[item.id]?.channelId
+                ? channels.find((c) => c.id === drafts[item.id]?.channelId)
+                : null) ?? itemChannel;
+            const isCrossBrandDraft = draftChannel.id !== itemChannel.id;
+            const senderOptions = getChannelSenderOptions(
+              draftChannel,
+              !isCrossBrandDraft ? item.recipientMailbox : undefined
+            );
             const meta = FORM_BADGE[item.formKind] || FORM_BADGE.estimate;
             const classification = item.classification;
             const catMeta = classification
@@ -883,13 +1282,31 @@ export function AdminSubmissionsInbox({
                     : isFocused
                       ? "border-2 border-[#eab869] bg-[#112648] shadow-[0_0_25px_rgba(234,184,105,0.25)]"
                       : isUnread
-                        ? "border-l-4 border-amber-300/45 border-l-[#eab869] bg-[#0e203d]"
-                        : "border-slate-700/80 bg-[#09172b]/80")
+                        ? `border-l-4 ${itemChannel.theme.cardBorderClass} bg-[#0e203d]`
+                        : `border-l-4 ${itemChannel.theme.cardBorderClass} bg-[#09172b]/85`)
                 }
               >
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-700/70 pb-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        data-testid={`submission-brand-badge-${item.id}`}
+                        className={
+                          "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider " +
+                          itemChannel.theme.badgeClass
+                        }
+                      >
+                        <span>{itemChannel.shortLabel}</span>
+                        <span className="font-mono text-[9px] opacity-80">· {itemChannel.domain}</span>
+                      </span>
+                      {item.recipientMailbox && (
+                        <span
+                          data-testid={`submission-mailbox-badge-${item.id}`}
+                          className="rounded-md border border-slate-600/80 bg-[#071326] px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-200"
+                        >
+                          To: {item.recipientMailbox}
+                        </span>
+                      )}
                       <span
                         data-testid={`submission-security-badge-${item.id}`}
                         className={
@@ -1153,16 +1570,40 @@ export function AdminSubmissionsInbox({
                 {draft?.open && (
                   <div
                     data-testid={`reply-composer-${item.id}`}
-                    className="mt-4 space-y-3 rounded-xl border border-[#eab869]/45 bg-[#071326] p-4"
+                    className={
+                      "mt-4 space-y-3 rounded-xl border p-4 " +
+                      (isCrossBrandDraft
+                        ? "border-rose-500 bg-rose-950/35"
+                        : draftChannel.theme.composerBorderClass)
+                    }
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/70 pb-2">
-                      <div>
-                        <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#eab869]">
-                          Direct Reply via TAYCO Mail (Stalwart SMTP)
-                        </p>
-                        <p className="mt-0.5 text-xs text-slate-300">
-                          To: <strong className="text-white">{item.senderEmail}</strong> · From:{" "}
-                          <span className="text-amber-200">info@tayco.llc</span>
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-700/70 pb-3">
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            data-testid={`reply-identity-lock-${item.id}`}
+                            className={
+                              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-extrabold uppercase tracking-wider " +
+                              (isCrossBrandDraft
+                                ? "border-rose-400 bg-rose-500/20 text-rose-100"
+                                : draftChannel.theme.badgeClass)
+                            }
+                          >
+                            {isCrossBrandDraft ? "⚠ Cross-Brand Override" : "🔒 Brand Identity Locked"}:{" "}
+                            {draftChannel.displayName} &lt;{draft.fromEmail}&gt;
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            Stalwart SMTP · DKIM signed for <strong className="text-slate-200">{draftChannel.domain}</strong>
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-300">
+                          To: <strong className="text-white">{item.senderEmail}</strong>
+                          {item.recipientMailbox ? (
+                            <>
+                              {" "}· Inbound arrived at{" "}
+                              <span className="font-mono text-slate-200">{item.recipientMailbox}</span>
+                            </>
+                          ) : null}
                         </p>
                       </div>
                       <button
@@ -1183,6 +1624,140 @@ export function AdminSubmissionsInbox({
                         Reset Suggested Draft
                       </button>
                     </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor={`reply-from-${item.id}`}
+                          className="block text-[11px] font-bold uppercase tracking-wider text-slate-400"
+                        >
+                          Send From ({draftChannel.displayName} Addresses Only)
+                        </label>
+                        <select
+                          id={`reply-from-${item.id}`}
+                          data-testid={`reply-from-select-${item.id}`}
+                          value={draft.fromEmail}
+                          disabled={draft.sending}
+                          onChange={(e) =>
+                            updateDraftField(item.id, "fromEmail", e.target.value)
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-600 bg-[#0b1b33] px-3 py-2 font-mono text-xs text-white focus:border-amber-200 focus:outline-none cursor-pointer"
+                        >
+                          {senderOptions.map((addr) => (
+                            <option key={addr} value={addr}>
+                              {addr}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {channels.length > 1 && (
+                        <div className="flex flex-col justify-end">
+                          <div className="rounded-lg border border-slate-700/80 bg-[#0b1b33]/70 px-3 py-2 text-[11px] text-slate-300">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span>
+                                Channel locked to <strong className="text-white">{itemChannel.shortLabel}</strong>
+                              </span>
+                              <button
+                                type="button"
+                                data-testid={`reply-unlock-crossbrand-${item.id}`}
+                                onClick={() =>
+                                  setDrafts((prev) => ({
+                                    ...prev,
+                                    [item.id]: {
+                                      ...draft,
+                                      unlockCrossBrand: !draft.unlockCrossBrand,
+                                      ...(draft.unlockCrossBrand
+                                        ? {
+                                            channelId: itemChannel.id,
+                                            fromEmail: resolveDefaultFromForChannel(
+                                              itemChannel,
+                                              item.recipientMailbox
+                                            ),
+                                            confirmCrossBrand: false,
+                                          }
+                                        : {}),
+                                      error: null,
+                                    },
+                                  }))
+                                }
+                                className="font-semibold text-slate-300 underline hover:text-amber-200 cursor-pointer"
+                              >
+                                {draft.unlockCrossBrand ? "Relock to original brand" : "Change brand…"}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {draft.unlockCrossBrand && channels.length > 1 && (
+                      <div className="space-y-2 rounded-xl border border-rose-400/50 bg-rose-950/40 p-3 text-xs">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label
+                            htmlFor={`reply-channel-${item.id}`}
+                            className="font-bold text-rose-200"
+                          >
+                            Switch Outbound Brand:
+                          </label>
+                          <select
+                            id={`reply-channel-${item.id}`}
+                            data-testid={`reply-channel-select-${item.id}`}
+                            value={draft.channelId}
+                            disabled={draft.sending}
+                            onChange={(e) => {
+                              const nextId = e.target.value;
+                              const nextCh = channels.find((c) => c.id === nextId) ?? itemChannel;
+                              const nextFrom = resolveDefaultFromForChannel(
+                                nextCh,
+                                nextCh.id === itemChannel.id ? item.recipientMailbox : undefined
+                              );
+                              setDrafts((prev) => ({
+                                ...prev,
+                                [item.id]: {
+                                  ...draft,
+                                  channelId: nextCh.id,
+                                  fromEmail: nextFrom,
+                                  confirmCrossBrand: false,
+                                  error: null,
+                                },
+                              }));
+                            }}
+                            className="rounded-lg border border-rose-400/50 bg-[#071326] px-2.5 py-1.5 text-xs font-semibold text-white"
+                          >
+                            {channels.map((ch) => (
+                              <option key={ch.id} value={ch.id}>
+                                {ch.displayName} ({ch.domain})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        {isCrossBrandDraft && (
+                          <label className="flex items-start gap-2 text-rose-100 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              data-testid={`reply-crossbrand-confirm-${item.id}`}
+                              checked={draft.confirmCrossBrand}
+                              onChange={(e) =>
+                                setDrafts((prev) => ({
+                                  ...prev,
+                                  [item.id]: {
+                                    ...draft,
+                                    confirmCrossBrand: e.target.checked,
+                                    error: null,
+                                  },
+                                }))
+                              }
+                              className="mt-0.5"
+                            />
+                            <span>
+                              I confirm replying from <strong>{draftChannel.displayName} ({draft.fromEmail})</strong> to a message received by{" "}
+                              <strong>{itemChannel.displayName}</strong>.
+                            </span>
+                          </label>
+                        )}
+                      </div>
+                    )}
 
                     <div>
                       <label
@@ -1233,7 +1808,11 @@ export function AdminSubmissionsInbox({
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <span className="font-mono text-[10px] text-slate-400">
-                        Includes branded TAYCO HTML + [Ref: {item.id.slice(0, 8).toUpperCase()}] &amp; saves to reply history
+                        Includes branded {draftChannel.shortLabel} HTML +{" "}
+                        {draftChannel.id === "tayco"
+                          ? `[Ref: ${item.id.slice(0, 8).toUpperCase()}]`
+                          : `[Ref: ${draftChannel.refPrefix}-${item.id.slice(0, 8).toUpperCase()}]`}{" "}
+                        &amp; saves to reply history
                       </span>
                       <div className="flex items-center gap-2">
                         <button
@@ -1247,11 +1826,13 @@ export function AdminSubmissionsInbox({
                         <button
                           type="button"
                           data-testid={`send-reply-btn-${item.id}`}
-                          disabled={draft.sending}
+                          disabled={draft.sending || (isCrossBrandDraft && !draft.confirmCrossBrand)}
                           onClick={() => void sendReply(item)}
-                          className="rounded-lg bg-[#eab869] px-4 py-2 text-xs font-extrabold text-[#070e1a] hover:bg-amber-200 disabled:opacity-50 cursor-pointer"
+                          className={`rounded-lg px-4 py-2 text-xs font-extrabold disabled:opacity-50 cursor-pointer ${draftChannel.theme.primaryBtnClass}`}
                         >
-                          {draft.sending ? "Sending…" : "Send via TAYCO Mail"}
+                          {draft.sending
+                            ? "Sending…"
+                            : `Send via ${draftChannel.shortLabel} (${draft.fromEmail})`}
                         </button>
                       </div>
                     </div>
@@ -1341,28 +1922,42 @@ export function AdminSubmissionsInbox({
                     <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">
                       Sent Replies History ({replies.length})
                     </p>
-                    {replies.map((reply) => (
-                      <div
-                        key={reply.id}
-                        className="rounded-lg border border-slate-700/70 bg-[#0b1f38]/80 p-3 text-xs"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/60 pb-1.5">
-                          <span className="font-bold text-white">
-                            {reply.subject}
-                          </span>
-                          <span className="font-mono text-[10px] text-slate-400">
-                            Sent {formatTime(reply.sentAt)} by {reply.sentBy}
-                          </span>
+                    {replies.map((reply) => {
+                      const replyCh =
+                        channels.find((c) => c.id === reply.brandId) ?? itemChannel;
+                      return (
+                        <div
+                          key={reply.id}
+                          className="rounded-lg border border-slate-700/70 bg-[#0b1f38]/80 p-3 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/60 pb-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={
+                                  "rounded-full border px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider " +
+                                  replyCh.theme.badgeClass
+                                }
+                              >
+                                {replyCh.shortLabel}
+                              </span>
+                              <span className="font-bold text-white">
+                                {reply.subject}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[10px] text-slate-400">
+                              Sent {formatTime(reply.sentAt)} by {reply.sentBy}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-slate-400">
+                            From: <span className="text-slate-200">{reply.fromEmail}</span> → To: {reply.toEmail}
+                            {reply.providerId ? ` · ID: ${reply.providerId}` : ""}
+                          </p>
+                          <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-200">
+                            {reply.bodyText}
+                          </p>
                         </div>
-                        <p className="mt-1 text-[11px] text-slate-400">
-                          From: {reply.fromEmail} → To: {reply.toEmail}
-                          {reply.providerId ? ` · ID: ${reply.providerId}` : ""}
-                        </p>
-                        <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-200">
-                          {reply.bodyText}
-                        </p>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 

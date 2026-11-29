@@ -10,6 +10,7 @@ import type { Actor } from '../lib/auth';
 import * as auth from '../lib/auth';
 import {
   archiveSpamWebsiteSubmissions,
+  computeWebsiteSubmissionBrandCounts,
   database,
   getWebsiteSubmissionById,
   ingestInboundWebsiteEmail,
@@ -21,6 +22,13 @@ import {
 } from '../lib/erp';
 import { classifyWebsiteSubmission } from '../lib/inbox-classifier';
 import {
+  formatReferenceTag,
+  getPublicMailChannels,
+  isEmailAllowedForChannel,
+  resolveMailChannelForMailbox,
+  resolvePreferredReplyFromEmail,
+} from '../lib/mail-channels';
+import {
   processNotifications,
   sendAdminSubmissionReply,
   sendSubmissionAutoAck,
@@ -29,12 +37,26 @@ import * as submissionsRoute from '../app/api/admin/submissions/route';
 import * as inboundEmailRoute from '../app/api/admin/inbound-email/route';
 
 function startMockSmtpServer() {
-  const captured: Array<{ mailFrom: string; rcptTo: string[]; rawData: string }> = [];
+  const captured: Array<{
+    ehloDomain: string;
+    authUser: string | null;
+    authPass: string | null;
+    mailFrom: string;
+    rcptTo: string[];
+    rawData: string;
+  }> = [];
   const server = net.createServer((socket) => {
     let buffer = '';
     let inData = false;
     let dataLines: string[] = [];
-    let current = { mailFrom: '', rcptTo: [] as string[], rawData: '' };
+    let current = {
+      ehloDomain: '',
+      authUser: null as string | null,
+      authPass: null as string | null,
+      mailFrom: '',
+      rcptTo: [] as string[],
+      rawData: '',
+    };
 
     socket.write('220 stalwart.tayco.test ESMTP Mock\r\n');
 
@@ -52,7 +74,14 @@ function startMockSmtpServer() {
             current.rawData = dataLines.map((l) => (l.startsWith('..') ? l.slice(1) : l)).join('\r\n');
             dataLines = [];
             captured.push({ ...current, rcptTo: [...current.rcptTo] });
-            current = { mailFrom: '', rcptTo: [], rawData: '' };
+            current = {
+              ehloDomain: current.ehloDomain,
+              authUser: current.authUser,
+              authPass: current.authPass,
+              mailFrom: '',
+              rcptTo: [],
+              rawData: '',
+            };
             socket.write(`250 2.0.0 Ok: queued as Q-${captured.length}\r\n`);
           } else {
             dataLines.push(line);
@@ -62,7 +91,14 @@ function startMockSmtpServer() {
 
         const upper = line.toUpperCase();
         if (upper.startsWith('EHLO ') || upper.startsWith('HELO ')) {
-          socket.write('250-stalwart.tayco.test\r\n250 SIZE 52428800\r\n');
+          current.ehloDomain = line.slice(5).trim();
+          socket.write('250-stalwart.tayco.test\r\n250-AUTH PLAIN\r\n250 SIZE 52428800\r\n');
+        } else if (upper.startsWith('AUTH PLAIN ')) {
+          const b64 = line.slice(11).trim();
+          const decoded = Buffer.from(b64, 'base64').toString('utf8').split('\0');
+          current.authUser = decoded[1] ?? decoded[0] ?? null;
+          current.authPass = decoded[2] ?? null;
+          socket.write('235 2.7.0 Auth OK\r\n');
         } else if (upper.startsWith('MAIL FROM:')) {
           current.mailFrom = line.slice(10).trim();
           socket.write('250 2.1.0 Ok\r\n');
@@ -691,6 +727,395 @@ test('Auto-ACK, Direct Portal Reply, Inbound Email Webhook auth/ingestion, and A
     const reclassJson = await reclassRes.json();
     assert.equal(reclassJson.item.categoryOverride, 'investor_partner');
     assert.equal(reclassJson.item.classification.category, 'investor_partner');
+  } finally {
+    database().close();
+    await smtp.close();
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Ignore Windows temp lock
+    }
+  }
+});
+
+test('Multi-brand channels, SQLite legacy backfill, scoped actions, and TAYCO_MAIL_CHANNELS_JSON extensibility', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tayco-multibrand-db-'));
+  const dbPath = path.join(dir, 'legacy-multibrand.sqlite');
+  const prevEnv: Record<string, string | undefined> = {
+    TAYCO_ERP_DB_PATH: process.env.TAYCO_ERP_DB_PATH,
+    TAYCO_SESSION_SECRET: process.env.TAYCO_SESSION_SECRET,
+    TAYCO_SUBMISSION_KEY: process.env.TAYCO_SUBMISSION_KEY,
+    TAYCO_PUBLIC_TENANT_ID: process.env.TAYCO_PUBLIC_TENANT_ID,
+    TAYCO_MAIL_CHANNELS_JSON: process.env.TAYCO_MAIL_CHANNELS_JSON,
+    TAYSUPPLY_SMTP_USER: process.env.TAYSUPPLY_SMTP_USER,
+    TAYSUPPLY_SMTP_PASS: process.env.TAYSUPPLY_SMTP_PASS,
+  };
+
+  // Seed legacy database without brand_id, recipient_mailbox, in_reply_to columns
+  const legacyDb = new DatabaseSync(dbPath);
+  legacyDb.exec(`
+    CREATE TABLE records(id TEXT PRIMARY KEY,kind TEXT NOT NULL,tenant_id TEXT NOT NULL,project_id TEXT NOT NULL,owner_id TEXT NOT NULL,payload TEXT NOT NULL,version INTEGER NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+    CREATE TABLE audit(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,actor_id TEXT NOT NULL,action TEXT NOT NULL,resource_id TEXT NOT NULL,created_at TEXT NOT NULL);
+    CREATE TABLE outbox(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,kind TEXT NOT NULL,payload TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_attempt_at TEXT NOT NULL,created_at TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',provider_id TEXT,last_error TEXT);
+    CREATE TABLE commands(tenant_id TEXT NOT NULL,actor_id TEXT NOT NULL,key TEXT NOT NULL,hash TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(tenant_id,actor_id,key));
+    CREATE TABLE website_submissions(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,form_kind TEXT NOT NULL,sender_name TEXT NOT NULL,sender_email TEXT NOT NULL,sender_phone TEXT NOT NULL,company_or_type TEXT NOT NULL DEFAULT '',location TEXT NOT NULL DEFAULT '',summary TEXT NOT NULL DEFAULT '',payload_encrypted TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'unread',created_at TEXT NOT NULL,read_at TEXT,read_by TEXT,category_override TEXT);
+    CREATE TABLE website_submission_replies(id TEXT PRIMARY KEY,submission_id TEXT NOT NULL,tenant_id TEXT NOT NULL,from_email TEXT NOT NULL,to_email TEXT NOT NULL,reply_to TEXT,subject TEXT NOT NULL,body_text TEXT NOT NULL,provider_id TEXT,sent_by TEXT NOT NULL,sent_at TEXT NOT NULL);
+  `);
+  legacyDb
+    .prepare(
+      'INSERT INTO website_submissions(id,tenant_id,form_kind,sender_name,sender_email,sender_phone,company_or_type,location,summary,payload_encrypted,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+    )
+    .run(
+      'legacy-ts-001',
+      'tayco_llc',
+      'email',
+      'Elena Buyer',
+      'elena@facilitygroup.com',
+      '',
+      'Pallet order for warehouse consumables',
+      'sales@taysupply.com',
+      'Need pricing and lead time on 40 pallets.',
+      '',
+      'unread',
+      '2026-11-28T10:00:00.000Z',
+    );
+  legacyDb.close();
+
+  process.env.TAYCO_ERP_DB_PATH = dbPath;
+  process.env.TAYCO_SESSION_SECRET = randomBytes(32).toString('hex');
+  process.env.TAYCO_SUBMISSION_KEY = randomBytes(32).toString('hex');
+  process.env.TAYCO_PUBLIC_TENANT_ID = 'tayco_llc';
+  process.env.TAYSUPPLY_SMTP_USER = 'info@taysupply.com';
+  process.env.TAYSUPPLY_SMTP_PASS = 'super-secret-taysupply-pass';
+  delete process.env.TAYCO_MAIL_CHANNELS_JSON;
+
+  const adminActor: Actor = {
+    id: 'admin-test',
+    email: 'admin@tayco.llc',
+    role: 'admin',
+    tenantId: 'tayco_llc',
+    projectIds: [],
+  };
+
+  try {
+    // 1. Public channels strip secrets & built-ins validate allowed domains/addresses
+    const defaultChannels = getPublicMailChannels();
+    assert.deepEqual(
+      defaultChannels.map((c) => c.id),
+      ['tayco', 'taysupply'],
+    );
+    for (const ch of defaultChannels) {
+      assert.equal('smtpUser' in ch, false);
+      assert.equal('smtpPass' in ch, false);
+    }
+    const tsChannel = defaultChannels.find((c) => c.id === 'taysupply')!;
+    assert.equal(tsChannel.smtpAuthConfigured, true);
+    assert.equal(isEmailAllowedForChannel(tsChannel, 'sales@taysupply.com'), true);
+    assert.equal(isEmailAllowedForChannel(tsChannel, 'info@tayco.llc'), false);
+    assert.equal(resolvePreferredReplyFromEmail(tsChannel, 'Sales Team <sales@taysupply.com>'), 'sales@taysupply.com');
+    assert.equal(formatReferenceTag(tsChannel, 'abcd1234'), '[Ref: TS-ABCD1234]');
+    assert.equal(resolveMailChannelForMailbox('quotes <Support@TaySupply.com>').id, 'taysupply');
+
+    // 2. Legacy backfill upgrades existing email row to brandId='taysupply' + recipientMailbox
+    const hydrated = listWebsiteSubmissions(adminActor);
+    assert.equal(hydrated.length, 1);
+    assert.equal(hydrated[0].brandId, 'taysupply');
+    assert.equal(hydrated[0].recipientMailbox, 'sales@taysupply.com');
+    assert.equal(computeWebsiteSubmissionBrandCounts(hydrated).taysupply.active, 1);
+
+    // 3. Dynamic 3rd channel via TAYCO_MAIL_CHANNELS_JSON
+    process.env.TAYCO_MAIL_CHANNELS_JSON = JSON.stringify([
+      {
+        id: 'tayroofs',
+        displayName: 'TayRoofs Commercial',
+        shortLabel: 'TayRoofs',
+        domain: 'tayroofs.com',
+        fromEmail: 'quotes@tayroofs.com',
+        allowedDomains: ['tayroofs.com'],
+        allowedAddresses: ['quotes@tayroofs.com', 'info@tayroofs.com'],
+        refPrefix: 'TAYROOFS',
+        tagline: 'TPO & Metal Roof Systems',
+        websiteUrl: 'https://tayroofs.com',
+        accentKey: 'emerald',
+        smtpUser: 'quotes@tayroofs.com',
+        smtpPass: 'secret-tayroofs-pass-999',
+      },
+    ]);
+    const customChannels = getPublicMailChannels();
+    assert.equal(customChannels.length, 3);
+    const tayroofs = customChannels.find((c) => c.id === 'tayroofs')!;
+    assert.equal(tayroofs.smtpAuthConfigured, true);
+    assert.equal('smtpPass' in tayroofs, false);
+
+    const tayroofsInbound = ingestInboundWebsiteEmail({
+      from: 'ops@retailmall.com',
+      fromName: 'Retail Ops',
+      to: 'quotes@tayroofs.com',
+      subject: 'Need TPO roof inspection for 60k sqft store',
+      text: 'Please send availability for an inspection this week.',
+      messageId: '<tayroofs-1@retailmall.com>',
+    });
+    assert.equal(tayroofsInbound.brandId, 'tayroofs');
+    assert.equal(tayroofsInbound.recipientMailbox, 'quotes@tayroofs.com');
+    assert.match(tayroofsInbound.classification.suggestedReply.subject, /\[Ref: TAYROOFS-/);
+    assert.match(tayroofsInbound.classification.suggestedReply.body, /TayRoofs Commercial/);
+    assert.doesNotMatch(tayroofsInbound.classification.suggestedReply.body, /TAYCO LLC/);
+
+    // 4. Scoped mark_all_read and archive_spam affect ONLY target brandId
+    const taycoSpam = ingestInboundWebsiteEmail({
+      from: 'seo@spambot.biz',
+      to: 'info@tayco.llc',
+      subject: 'Boost your Google rankings today',
+      text: 'Guaranteed first page SEO backlinks pricing packages opt out.',
+      messageId: '<tayco-spam-1@spambot.biz>',
+    });
+    const tsSpam = ingestInboundWebsiteEmail({
+      from: 'links@spambot.biz',
+      to: 'info@taysupply.com',
+      subject: 'Guaranteed SEO backlinks for taysupply.com',
+      text: 'Let us sell you guest posts and SEO link building packages.',
+      messageId: '<ts-spam-1@spambot.biz>',
+    });
+    assert.equal(taycoSpam.brandId, 'tayco');
+    assert.equal(tsSpam.brandId, 'taysupply');
+
+    const afterReadTs = updateWebsiteSubmissionStatus(adminActor, {
+      action: 'mark_all_read',
+      brandId: 'taysupply',
+    });
+    assert.equal(afterReadTs.find((s) => s.id === 'legacy-ts-001')?.status, 'read');
+    assert.equal(afterReadTs.find((s) => s.id === taycoSpam.id)?.status, 'unread');
+    assert.equal(afterReadTs.find((s) => s.id === tayroofsInbound.id)?.status, 'unread');
+
+    const archTs = archiveSpamWebsiteSubmissions(adminActor, { brandId: 'taysupply' });
+    assert.equal(archTs.archivedCount, 1);
+    assert.deepEqual(archTs.archivedIds, [tsSpam.id]);
+    assert.equal(getWebsiteSubmissionById(adminActor, taycoSpam.id)?.status, 'unread');
+  } finally {
+    database().close();
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Ignore Windows temp lock
+    }
+  }
+});
+
+test('Multi-brand inbound webhook, TaySupply reply identity lock (409/422/200), per-channel SMTP AUTH, and explicit cross-brand override', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tayco-multibrand-api-'));
+  const smtp = await startMockSmtpServer();
+  const webhookSecret = randomBytes(24).toString('hex');
+  const prevEnv: Record<string, string | undefined> = {
+    TAYCO_ERP_DB_PATH: process.env.TAYCO_ERP_DB_PATH,
+    TAYCO_AUTH_DB_PATH: process.env.TAYCO_AUTH_DB_PATH,
+    TAYCO_SUBMISSION_KEY: process.env.TAYCO_SUBMISSION_KEY,
+    TAYCO_SESSION_SECRET: process.env.TAYCO_SESSION_SECRET,
+    TAYCO_PASSWORD_PEPPER: process.env.TAYCO_PASSWORD_PEPPER,
+    TAYCO_APP_URL: process.env.TAYCO_APP_URL,
+    TAYCO_PUBLIC_TENANT_ID: process.env.TAYCO_PUBLIC_TENANT_ID,
+    TAYCO_NOTIFY_EMAIL: process.env.TAYCO_NOTIFY_EMAIL,
+    TAYCO_EMAIL_FROM: process.env.TAYCO_EMAIL_FROM,
+    TAYCO_REPLY_TO_EMAIL: process.env.TAYCO_REPLY_TO_EMAIL,
+    TAYCO_INBOUND_WEBHOOK_SECRET: process.env.TAYCO_INBOUND_WEBHOOK_SECRET,
+    STALWART_SMTP_HOST: process.env.STALWART_SMTP_HOST,
+    STALWART_SMTP_PORT: process.env.STALWART_SMTP_PORT,
+    STALWART_SMTP_TLS: process.env.STALWART_SMTP_TLS,
+    STALWART_SMTP_TLS_MODE: process.env.STALWART_SMTP_TLS_MODE,
+    STALWART_SMTP_USER: process.env.STALWART_SMTP_USER,
+    STALWART_SMTP_PASS: process.env.STALWART_SMTP_PASS,
+    TAYSUPPLY_SMTP_USER: process.env.TAYSUPPLY_SMTP_USER,
+    TAYSUPPLY_SMTP_PASS: process.env.TAYSUPPLY_SMTP_PASS,
+    TAYCO_MAIL_CHANNELS_JSON: process.env.TAYCO_MAIL_CHANNELS_JSON,
+  };
+
+  process.env.TAYCO_ERP_DB_PATH = path.join(dir, 'api-multibrand.sqlite');
+  process.env.TAYCO_AUTH_DB_PATH = path.join(dir, 'auth-multibrand.sqlite');
+  process.env.TAYCO_SUBMISSION_KEY = randomBytes(32).toString('hex');
+  process.env.TAYCO_SESSION_SECRET = randomBytes(32).toString('hex');
+  process.env.TAYCO_PASSWORD_PEPPER = randomBytes(16).toString('hex');
+  process.env.TAYCO_APP_URL = 'https://tayco.test';
+  process.env.TAYCO_PUBLIC_TENANT_ID = 'tayco_llc';
+  process.env.TAYCO_NOTIFY_EMAIL = 'randolf@tayco.llc';
+  process.env.TAYCO_EMAIL_FROM = 'info@tayco.llc';
+  process.env.TAYCO_REPLY_TO_EMAIL = 'info@tayco.llc';
+  process.env.TAYCO_INBOUND_WEBHOOK_SECRET = webhookSecret;
+  process.env.STALWART_SMTP_HOST = '127.0.0.1';
+  process.env.STALWART_SMTP_PORT = String(smtp.port);
+  process.env.STALWART_SMTP_TLS = 'none';
+  process.env.STALWART_SMTP_TLS_MODE = 'none';
+  process.env.STALWART_SMTP_USER = 'info@tayco.llc';
+  process.env.STALWART_SMTP_PASS = 'tayco-pass-test';
+  process.env.TAYSUPPLY_SMTP_USER = 'info@taysupply.com';
+  process.env.TAYSUPPLY_SMTP_PASS = 'taysupply-pass-test';
+  delete process.env.TAYCO_MAIL_CHANNELS_JSON;
+
+  try {
+    const adminPassword = 'Strong-Admin-Password-2026!';
+    await auth.provisionAdmin('admin@tayco.llc', adminPassword);
+    const login = await auth.signIn('admin@tayco.llc', adminPassword);
+    const cookie = `tayco_session=${encodeURIComponent(login.cookie)}`;
+
+    // Create a TAYCO form submission so GET brand counts contain both brands
+    submitWebsite(
+      'estimate',
+      {
+        fullName: 'Marco Builder',
+        email: 'marco@builder.example',
+        phone: '469-555-0102',
+        projectType: 'Commercial TPO Roof',
+        projectLocation: 'Dallas, TX',
+        projectDetails: 'Requesting bid for 25,000 sq ft roof replacement.',
+      },
+      randomUUID(),
+    );
+
+    // 1. Ingest inbound TaySupply lead email via webhook
+    const inboundRes = await inboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/inbound-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${webhookSecret}`,
+        },
+        body: JSON.stringify({
+          from: 'Laura Purchasing <laura@northwarehouse.com>',
+          to: 'sales@taysupply.com',
+          subject: 'Bulk Fasteners & Sealants Quote Request',
+          text: 'Hello TaySupply team, please send wholesale pricing for 120 boxes of fasteners delivered to Austin.',
+          messageId: '<taysupply-inbound-001@buyer.test>',
+        }),
+      }),
+    );
+    assert.equal(inboundRes.status, 201);
+    const inboundJson = await inboundRes.json();
+    assert.equal(inboundJson.ok, true);
+    assert.equal(inboundJson.brandId, 'taysupply');
+    assert.equal(inboundJson.recipientMailbox, 'sales@taysupply.com');
+    assert.match(inboundJson.item.classification.suggestedReply.subject, /\[Ref: TS-/);
+    assert.match(inboundJson.item.classification.suggestedReply.body, /TaySupply/);
+    assert.match(inboundJson.item.classification.suggestedReply.body, /sales@taysupply\.com/);
+    assert.doesNotMatch(inboundJson.item.classification.suggestedReply.body, /TAYCO LLC/);
+    const tsSubmissionId = inboundJson.id as string;
+
+    // Admin inbound alert should have been sent (1 message captured)
+    const alertCount = smtp.captured.length;
+    assert.equal(alertCount, 1);
+    assert.match(smtp.captured[0].rawData, /X-Brand-Channel: taysupply/);
+
+    // 2. GET ?brand=taysupply returns only TaySupply submissions, plus full brandCounts & sanitized mailChannels
+    const filteredGetRes = await submissionsRoute.GET(
+      new Request('https://tayco.test/api/admin/submissions?brand=taysupply', { headers: { cookie } }) as never,
+    );
+    assert.equal(filteredGetRes.status, 200);
+    const filteredGetJson = await filteredGetRes.json();
+    assert.equal(filteredGetJson.websiteSubmissions.length, 1);
+    assert.equal(filteredGetJson.websiteSubmissions[0].id, tsSubmissionId);
+    assert.equal(filteredGetJson.brandCounts.tayco.active, 1);
+    assert.equal(filteredGetJson.brandCounts.taysupply.active, 1);
+    assert.equal(filteredGetJson.mailChannels.length, 2);
+    for (const ch of filteredGetJson.mailChannels) {
+      assert.equal('smtpPass' in ch, false);
+      assert.equal('smtpUser' in ch, false);
+    }
+
+    // 3. Fail-closed 409 Conflict when trying to reply as TAYCO to a TaySupply email without confirmCrossBrand
+    const conflictRes = await submissionsRoute.POST(
+      new Request('https://tayco.test/api/admin/submissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', origin: 'https://tayco.test', cookie },
+        body: JSON.stringify({
+          id: tsSubmissionId,
+          fromChannelId: 'tayco',
+          subject: 'Wrong Brand Reply',
+          body: 'Should be blocked by identity lock.',
+        }),
+      }) as never,
+    );
+    assert.equal(conflictRes.status, 409);
+    assert.equal(smtp.captured.length, alertCount);
+
+    // 4. Fail-closed 422 when trying to spoof an address outside taysupply channel
+    const spoofRes = await submissionsRoute.POST(
+      new Request('https://tayco.test/api/admin/submissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', origin: 'https://tayco.test', cookie },
+        body: JSON.stringify({
+          id: tsSubmissionId,
+          fromChannelId: 'taysupply',
+          fromEmail: 'info@tayco.llc',
+          subject: 'Spoofed Sender Test',
+          body: 'Should be rejected as disallowed sender for taysupply.',
+        }),
+      }) as never,
+    );
+    assert.equal(spoofRes.status, 422);
+    assert.equal(smtp.captured.length, alertCount);
+
+    // 5. Valid 200 TaySupply reply uses sales@taysupply.com, TAYSUPPLY SMTP credentials, EHLO taysupply.com, and In-Reply-To
+    const okTsReplyRes = await submissionsRoute.POST(
+      new Request('https://tayco.test/api/admin/submissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', origin: 'https://tayco.test', cookie },
+        body: JSON.stringify({
+          id: tsSubmissionId,
+          fromChannelId: 'taysupply',
+          fromEmail: 'sales@taysupply.com',
+          subject: 'Re: Bulk Fasteners & Sealants Quote Request',
+          body: 'Hi Laura, attached is our wholesale pallet pricing from TaySupply.',
+        }),
+      }) as never,
+    );
+    assert.equal(okTsReplyRes.status, 200);
+    const okTsReplyJson = await okTsReplyRes.json();
+    assert.equal(okTsReplyJson.reply.brandId, 'taysupply');
+    assert.equal(okTsReplyJson.reply.fromEmail, 'sales@taysupply.com');
+
+    assert.equal(smtp.captured.length, alertCount + 1);
+    const tsWire = smtp.captured.at(-1)!;
+    assert.equal(tsWire.authUser, 'info@taysupply.com');
+    assert.equal(tsWire.authPass, 'taysupply-pass-test');
+    assert.equal(tsWire.ehloDomain, 'taysupply.com');
+    assert.equal(tsWire.mailFrom, '<sales@taysupply.com>');
+    assert.match(tsWire.rawData, /Reply-To:\s*sales@taysupply\.com/i);
+    assert.match(tsWire.rawData, /In-Reply-To:\s*<taysupply-inbound-001@buyer\.test>/i);
+    assert.match(tsWire.rawData, /X-Brand-Channel:\s*taysupply/i);
+    assert.match(tsWire.rawData, /TaySupply/);
+    assert.match(tsWire.rawData, /\[Ref: TS-/);
+    assert.doesNotMatch(tsWire.rawData, /TAYCO LLC/);
+
+    // 6. Explicit cross-brand override (confirmCrossBrand: true) succeeds via TAYCO SMTP credentials
+    const overrideRes = await submissionsRoute.POST(
+      new Request('https://tayco.test/api/admin/submissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', origin: 'https://tayco.test', cookie },
+        body: JSON.stringify({
+          id: tsSubmissionId,
+          fromChannelId: 'tayco',
+          fromEmail: 'info@tayco.llc',
+          confirmCrossBrand: true,
+          subject: 'Escalated Follow-up from Parent Company',
+          body: 'Hi Laura, TAYCO Operations is also assisting with direct freight coordination.',
+        }),
+      }) as never,
+    );
+    assert.equal(overrideRes.status, 200);
+    const overrideJson = await overrideRes.json();
+    assert.equal(overrideJson.reply.brandId, 'tayco');
+    assert.equal(overrideJson.reply.fromEmail, 'info@tayco.llc');
+
+    assert.equal(smtp.captured.length, alertCount + 2);
+    const overrideWire = smtp.captured.at(-1)!;
+    assert.equal(overrideWire.authUser, 'info@tayco.llc');
+    assert.equal(overrideWire.authPass, 'tayco-pass-test');
+    assert.equal(overrideWire.mailFrom, '<info@tayco.llc>');
   } finally {
     database().close();
     await smtp.close();

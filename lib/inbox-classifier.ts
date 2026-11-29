@@ -4,6 +4,11 @@ import {
   type ThreatAssessment,
   type ThreatFinding,
 } from './threat-scanner';
+import {
+  formatReferenceTag,
+  resolveMailChannelForMailbox,
+  resolvePreferredReplyFromEmail,
+} from './mail-channels';
 
 export type SubmissionCategory =
   | 'client_lead'
@@ -43,6 +48,8 @@ export interface ClassifySubmissionInput {
   summary?: string;
   payload?: Record<string, unknown>;
   categoryOverride?: SubmissionCategory | null;
+  brandId?: string;
+  recipientMailbox?: string;
 }
 
 export const SUBMISSION_CATEGORIES: readonly SubmissionCategory[] = [
@@ -485,6 +492,20 @@ function buildSuggestedReply(
   input: ClassifySubmissionInput,
 ): SuggestedReply {
   const shortRef = (input.id || 'INQUIRY').slice(0, 8).toUpperCase();
+  const recipientMailbox = (
+    input.recipientMailbox ||
+    (input.formKind === 'email'
+      ? (typeof input.payload?.to === 'string' && input.payload.to.trim()) || input.location || ''
+      : '')
+  ).trim();
+  const channel = resolveMailChannelForMailbox(
+    recipientMailbox,
+    input.brandId || (typeof input.payload?.brandId === 'string' ? input.payload.brandId : undefined),
+  );
+  const replyFromEmail = resolvePreferredReplyFromEmail(channel, recipientMailbox);
+  const refTag = formatReferenceTag(channel, shortRef);
+  const isDefaultTayco = channel.id === 'tayco';
+
   const rawName = (input.senderName || '').trim();
   const firstName = rawName ? rawName.split(/\s+/)[0] : 'there';
   const company = (
@@ -502,12 +523,32 @@ function buildSuggestedReply(
   const replyPrefix = (fallbackSubject: string) => {
     if (!inboundSubject) return fallbackSubject;
     const cleaned = inboundSubject.replace(/^re:\s*/i, '').trim();
-    return `Re: ${cleaned} [Ref: ${shortRef}]`;
+    return `Re: ${cleaned} ${refTag}`;
   };
 
   if (category === 'vendor_subcontractor') {
     const entityLabel = company || rawName || 'Trade Partner';
-    const subject = replyPrefix(`TAYCO Trade Partner Onboarding — ${entityLabel} [Ref: ${shortRef}]`);
+    if (!isDefaultTayco) {
+      const subject = replyPrefix(`${channel.shortLabel} Supplier & Partner Onboarding — ${entityLabel} ${refTag}`);
+      const body = [
+        `Hi ${firstName},`,
+        '',
+        `Thank you for reaching out to ${channel.displayName}${company ? ` on behalf of ${company}` : ''}. Our procurement and partner operations team is reviewing your information.`,
+        '',
+        'To help us evaluate your capabilities and catalog, please reply with:',
+        '1. Company W-9 and primary fulfillment / warehouse locations',
+        '2. Product lines, lead times, and wholesale/trade pricing terms',
+        '3. Best point of contact for purchase orders and account coordination',
+        '',
+        'Once reviewed, our team will follow up with next steps.',
+        '',
+        'Best regards,',
+        `${channel.displayName} Vendor Relations`,
+        `${replyFromEmail} | ${channel.websiteUrl}`,
+      ].join('\n');
+      return { subject, body };
+    }
+    const subject = replyPrefix(`TAYCO Trade Partner Onboarding — ${entityLabel} ${refTag}`);
     const body = [
       `Hi ${firstName},`,
       '',
@@ -530,7 +571,22 @@ function buildSuggestedReply(
 
   if (category === 'investor_partner') {
     const entityLabel = company || rawName || 'Partnership Inquiry';
-    const subject = replyPrefix(`TAYCO Executive Overview & Partnership — ${entityLabel} [Ref: ${shortRef}]`);
+    if (!isDefaultTayco) {
+      const subject = replyPrefix(`${channel.shortLabel} Strategic Partnership Inquiry — ${entityLabel} ${refTag}`);
+      const body = [
+        `Hi ${firstName},`,
+        '',
+        `Thank you for connecting with ${channel.displayName}${company ? ` regarding ${company}` : ''}. We appreciate your interest in exploring commercial supply and strategic partnership opportunities with our team.`,
+        '',
+        'Please share two or three times that work best for an introductory call over the next couple of business days.',
+        '',
+        'Best regards,',
+        `${channel.displayName} Leadership Team`,
+        `${replyFromEmail} | ${channel.websiteUrl}`,
+      ].join('\n');
+      return { subject, body };
+    }
+    const subject = replyPrefix(`TAYCO Executive Overview & Partnership — ${entityLabel} ${refTag}`);
     const body = [
       `Hi ${firstName},`,
       '',
@@ -548,8 +604,23 @@ function buildSuggestedReply(
   }
 
   if (category === 'client_lead') {
-    const scopeLabel = company || (typeof input.payload?.projectType === 'string' ? input.payload.projectType : '') || 'Project Estimate';
-    const subject = replyPrefix(`TAYCO Project Estimate & Site Review — ${scopeLabel} [Ref: ${shortRef}]`);
+    const scopeLabel = company || (typeof input.payload?.projectType === 'string' ? input.payload.projectType : '') || (isDefaultTayco ? 'Project Estimate' : 'Supply Inquiry');
+    if (!isDefaultTayco) {
+      const subject = replyPrefix(`${channel.shortLabel} Quote & Order Inquiry — ${scopeLabel} ${refTag}`);
+      const body = [
+        `Hi ${firstName},`,
+        '',
+        `Thank you for contacting ${channel.displayName}. We have received your message (${refTag.replace(/^\[|\]$/g, '')}) at ${replyFromEmail} and our team is reviewing your request.`,
+        '',
+        'If you have specific item quantities, specifications, or delivery timelines, feel free to reply directly to this email so we can prepare a prompt quote and availability update.',
+        '',
+        'Best regards,',
+        `${channel.displayName} Sales & Support`,
+        `${replyFromEmail} | ${channel.websiteUrl}`,
+      ].join('\n');
+      return { subject, body };
+    }
+    const subject = replyPrefix(`TAYCO Project Estimate & Site Review — ${scopeLabel} ${refTag}`);
     const locationClause = location ? ` in ${location}` : '';
     const body = [
       `Hi ${firstName},`,
@@ -568,21 +639,21 @@ function buildSuggestedReply(
   }
 
   if (category === 'outreach_spam') {
-    const subject = replyPrefix(`Re: Your inquiry to TAYCO LLC [Ref: ${shortRef}]`);
+    const subject = replyPrefix(`Re: Your inquiry to ${channel.displayName} ${refTag}`);
     const body = [
       `Hi ${firstName},`,
       '',
       'Thank you for reaching out. We are not seeking external marketing, SEO, or promotional outreach services at this time.',
       '',
       'Regards,',
-      'TAYCO LLC',
+      channel.displayName,
     ].join('\n');
     return { subject, body };
   }
 
   return {
-    subject: replyPrefix(`TAYCO Internal Test Record [Ref: ${shortRef}]`),
-    body: `Internal QA/test record verified (Ref: ${shortRef}). No external client action required.`,
+    subject: replyPrefix(`${channel.shortLabel} Internal Test Record ${refTag}`),
+    body: `Internal QA/test record verified (${refTag.replace(/^\[|\]$/g, '')}). No external client action required.`,
   };
 }
 

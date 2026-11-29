@@ -103,6 +103,19 @@ export async function POST(request: Request) {
         : typeof body.message_id === 'string'
           ? body.message_id.trim()
           : undefined;
+    const inReplyTo =
+      typeof body.inReplyTo === 'string'
+        ? body.inReplyTo.trim()
+        : typeof body.in_reply_to === 'string'
+          ? body.in_reply_to.trim()
+          : undefined;
+    const references = typeof body.references === 'string' ? body.references.trim() : undefined;
+    const brandId =
+      typeof body.brandId === 'string'
+        ? body.brandId.trim().toLowerCase()
+        : typeof body.brand_id === 'string'
+          ? body.brand_id.trim().toLowerCase()
+          : undefined;
     const receivedAt = typeof body.receivedAt === 'string' ? body.receivedAt.trim() : undefined;
     const rawAttachments = Array.isArray(body.attachments) ? body.attachments : [];
 
@@ -182,6 +195,9 @@ export async function POST(request: Request) {
       text,
       html,
       messageId,
+      inReplyTo,
+      references,
+      brandId,
       receivedAt,
       attachments: scannedAttachments.length > 0 ? scannedAttachments : undefined,
       securityScan: combinedAssessment,
@@ -229,6 +245,8 @@ export async function POST(request: Request) {
         success: true,
         deduplicated: ingested.deduplicated,
         id: ingested.id,
+        brandId: ingested.brandId,
+        recipientMailbox: ingested.recipientMailbox,
         classification: ingested.classification,
         threatAssessment: ingested.threatAssessment,
         adminNotified,

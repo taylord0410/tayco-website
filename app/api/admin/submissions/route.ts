@@ -3,6 +3,7 @@ import { AuthError, requireActor, assertSameOrigin, type Actor } from '@/lib/aut
 import {
   ErpError,
   archiveSpamWebsiteSubmissions,
+  computeWebsiteSubmissionBrandCounts,
   computeWebsiteSubmissionCategoryCounts,
   getWebsiteSubmissionById,
   listWebsiteSubmissions,
@@ -11,6 +12,12 @@ import {
   updateWebsiteSubmissionStatus,
 } from '@/lib/erp';
 import { isValidSubmissionCategory, type SubmissionCategory } from '@/lib/inbox-classifier';
+import {
+  getMailChannelById,
+  getPublicMailChannels,
+  isEmailAllowedForChannel,
+  resolvePreferredReplyFromEmail,
+} from '@/lib/mail-channels';
 import { sendAdminSubmissionReply } from '@/lib/notifications';
 import { readJson } from '../../submission';
 
@@ -19,6 +26,19 @@ export const dynamic = 'force-dynamic';
 
 const PRIVATE_NO_STORE = { 'Cache-Control': 'private, no-store' };
 const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+
+function buildInboxMeta(
+  allSubmissions: ReturnType<typeof listWebsiteSubmissions>,
+  filteredSubmissions = allSubmissions,
+) {
+  const mailChannels = getPublicMailChannels();
+  return {
+    websiteSubmissions: filteredSubmissions,
+    categoryCounts: computeWebsiteSubmissionCategoryCounts(filteredSubmissions),
+    brandCounts: computeWebsiteSubmissionBrandCounts(allSubmissions, mailChannels),
+    mailChannels,
+  };
+}
 
 function failure(error: unknown) {
   if (error instanceof AuthError || error instanceof ErpError) {
@@ -38,18 +58,19 @@ function failure(error: unknown) {
 
 async function handleStatusOrClassificationMutation(actor: Actor, body: Record<string, unknown>) {
   const action = String(body.action || '');
+  const brandId = typeof body.brandId === 'string' && body.brandId.trim() ? body.brandId.trim().toLowerCase() : undefined;
 
   if (['mark_read', 'mark_unread', 'archive', 'restore', 'mark_all_read'].includes(action)) {
     const submissions = updateWebsiteSubmissionStatus(actor, {
       action: action as 'mark_read' | 'mark_unread' | 'archive' | 'restore' | 'mark_all_read',
       id: typeof body.id === 'string' ? body.id : undefined,
+      brandId,
     });
     return NextResponse.json(
       {
         ok: true,
         success: true,
-        websiteSubmissions: submissions,
-        categoryCounts: computeWebsiteSubmissionCategoryCounts(submissions),
+        ...buildInboxMeta(submissions),
       },
       { headers: PRIVATE_NO_STORE },
     );
@@ -73,15 +94,14 @@ async function handleStatusOrClassificationMutation(actor: Actor, body: Record<s
         ok: true,
         success: true,
         item,
-        websiteSubmissions: submissions,
-        categoryCounts: computeWebsiteSubmissionCategoryCounts(submissions),
+        ...buildInboxMeta(submissions),
       },
       { headers: PRIVATE_NO_STORE },
     );
   }
 
   if (action === 'archive_spam') {
-    const result = archiveSpamWebsiteSubmissions(actor);
+    const result = archiveSpamWebsiteSubmissions(actor, { brandId });
     const submissions = listWebsiteSubmissions(actor);
     return NextResponse.json(
       {
@@ -89,8 +109,7 @@ async function handleStatusOrClassificationMutation(actor: Actor, body: Record<s
         success: true,
         archivedCount: result.archivedCount,
         archivedIds: result.archivedIds,
-        websiteSubmissions: submissions,
-        categoryCounts: computeWebsiteSubmissionCategoryCounts(submissions),
+        ...buildInboxMeta(submissions),
       },
       { headers: PRIVATE_NO_STORE },
     );
@@ -106,12 +125,16 @@ export async function GET(request: NextRequest) {
       throw new ErpError(403, 'Only an administrator can view website form submissions.');
     }
     const submissions = listWebsiteSubmissions(actor);
+    const brandParam = (request.nextUrl?.searchParams ?? new URL(request.url).searchParams).get('brand')?.trim().toLowerCase() || '';
+    const filtered =
+      brandParam && brandParam !== 'all'
+        ? submissions.filter((item) => item.brandId === brandParam)
+        : submissions;
     return NextResponse.json(
       {
         ok: true,
         success: true,
-        websiteSubmissions: submissions,
-        categoryCounts: computeWebsiteSubmissionCategoryCounts(submissions),
+        ...buildInboxMeta(submissions, filtered),
       },
       { headers: PRIVATE_NO_STORE },
     );
@@ -153,11 +176,22 @@ export async function POST(request: NextRequest) {
       return await handleStatusOrClassificationMutation(actor, body);
     }
 
-    // Direct email reply from TAYCO Portal
+    // Direct email reply from portal with fail-closed brand identity lock
     const id = typeof body.id === 'string' ? body.id.trim() : '';
     const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
     const replyBody = typeof body.body === 'string' ? body.body.trim() : '';
-    const replyTo = typeof body.replyTo === 'string' && body.replyTo.trim() ? body.replyTo.trim() : undefined;
+    const replyTo = typeof body.replyTo === 'string' && body.replyTo.trim() ? body.replyTo.trim().toLowerCase() : undefined;
+    const requestedChannelId = (
+      typeof body.fromChannelId === 'string'
+        ? body.fromChannelId
+        : typeof body.brandId === 'string'
+          ? body.brandId
+          : ''
+    )
+      .trim()
+      .toLowerCase();
+    const requestedFromEmail = typeof body.fromEmail === 'string' ? body.fromEmail.trim().toLowerCase() : '';
+    const confirmCrossBrand = body.confirmCrossBrand === true;
 
     if (!id) throw new ErpError(422, 'Submission reference is required.');
     if (!subject || subject.length > 300) throw new ErpError(422, 'Reply subject must be between 1 and 300 characters.');
@@ -176,13 +210,52 @@ export async function POST(request: NextRequest) {
       throw new ErpError(422, 'This submission does not have a valid recipient email address.');
     }
 
+    const targetChannelId = requestedChannelId || submission.brandId || 'tayco';
+    const channel = getMailChannelById(targetChannelId);
+    if (!channel) {
+      throw new ErpError(422, `Unknown mail channel "${targetChannelId}".`);
+    }
+
+    if (channel.id !== submission.brandId && !confirmCrossBrand) {
+      throw new ErpError(
+        409,
+        `Identity lock: this message arrived via ${submission.brandId.toUpperCase()} (${submission.recipientMailbox || submission.brandId}), not ${channel.displayName}. Explicitly confirm cross-brand override before sending from another domain.`,
+      );
+    }
+
+    const resolvedFromEmail =
+      requestedFromEmail ||
+      resolvePreferredReplyFromEmail(
+        channel,
+        channel.id === submission.brandId ? submission.recipientMailbox : undefined,
+      );
+
+    if (!EMAIL_RE.test(resolvedFromEmail) || !isEmailAllowedForChannel(channel, resolvedFromEmail)) {
+      throw new ErpError(
+        422,
+        `Sender address "${resolvedFromEmail}" is not allowed for ${channel.displayName} (${channel.allowedDomains.join(', ')}).`,
+      );
+    }
+
+    const resolvedReplyTo = replyTo || resolvedFromEmail;
+    if (!isEmailAllowedForChannel(channel, resolvedReplyTo)) {
+      throw new ErpError(
+        422,
+        `Reply-To address "${resolvedReplyTo}" is not allowed for ${channel.displayName}.`,
+      );
+    }
+
     const sendRes = await sendAdminSubmissionReply({
       submissionId: submission.id,
       toEmail: submission.senderEmail,
       toName: submission.senderName,
       subject,
       bodyText: replyBody,
-      replyTo,
+      brandId: channel.id,
+      fromEmail: resolvedFromEmail,
+      replyTo: resolvedReplyTo,
+      inReplyTo: submission.messageId,
+      references: typeof submission.payload?.references === 'string' ? submission.payload.references : null,
     });
 
     if (!sendRes.ok) {
@@ -190,7 +263,7 @@ export async function POST(request: NextRequest) {
         {
           ok: false,
           success: false,
-          error: sendRes.error || 'Unable to send reply email via TAYCO Mail.',
+          error: sendRes.error || `Unable to send reply email via ${channel.displayName} Mail.`,
         },
         { status: 502, headers: PRIVATE_NO_STORE },
       );
@@ -204,6 +277,7 @@ export async function POST(request: NextRequest) {
       subject,
       bodyText: replyBody,
       providerId: sendRes.providerId ?? null,
+      brandId: channel.id,
     });
 
     const item = getWebsiteSubmissionById(actor, submission.id);
@@ -215,8 +289,7 @@ export async function POST(request: NextRequest) {
         success: true,
         reply,
         item,
-        websiteSubmissions: submissions,
-        categoryCounts: computeWebsiteSubmissionCategoryCounts(submissions),
+        ...buildInboxMeta(submissions),
       },
       { status: 200, headers: PRIVATE_NO_STORE },
     );

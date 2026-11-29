@@ -6,6 +6,14 @@ import {
   type ClassifySubmissionInput,
   type SubmissionClassification,
 } from './inbox-classifier';
+import {
+  formatReferenceTag,
+  getMailChannelById,
+  isEmailAllowedForChannel,
+  resolveMailChannelForMailbox,
+  resolveSmtpConfigForChannel,
+  type PublicMailChannel,
+} from './mail-channels';
 
 type Job = { id: string; tenant_id: string; kind: string; payload: string; attempts: number; created_at: string };
 
@@ -249,13 +257,16 @@ function escapeHtml(raw: string): string {
     .replaceAll("'", '&#39;');
 }
 
-function buildTaycoBrandedHtml(input: {
+function buildBrandedEmailHtml(input: {
+  channel: PublicMailChannel;
   eyebrow: string;
   heading: string;
   bodyText: string;
   shortRef: string;
   replyToEmail: string;
 }): string {
+  const { channel } = input;
+  const refTag = formatReferenceTag(channel, input.shortRef);
   const paragraphs = input.bodyText
     .replace(/\r\n/g, '\n')
     .split(/\n{2,}/)
@@ -273,14 +284,14 @@ function buildTaycoBrandedHtml(input: {
     '<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head>',
     '<body style="margin:0;padding:24px;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;">',
     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;margin:0 auto;background-color:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;">',
-    '<tr><td style="background-color:#081528;padding:22px 28px;border-bottom:3px solid #eab869;">',
-    `<div style="font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:#eab869;">${escapeHtml(input.eyebrow)}</div>`,
+    `<tr><td style="background-color:${escapeHtml(channel.theme.headerBgHex)};padding:22px 28px;border-bottom:3px solid ${escapeHtml(channel.theme.headerBorderHex)};">`,
+    `<div style="font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:${escapeHtml(channel.theme.eyebrowHex)};">${escapeHtml(input.eyebrow)}</div>`,
     `<div style="margin-top:6px;font-size:20px;font-weight:800;color:#ffffff;">${escapeHtml(input.heading)}</div>`,
     '</td></tr>',
     `<tr><td style="padding:26px 28px;">${paragraphs}</td></tr>`,
     '<tr><td style="background-color:#f8fafc;padding:16px 28px;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;line-height:1.5;">',
-    `<div>TAYCO LLC &middot; Turnkey Commercial &amp; Roofing Execution &middot; <a href="mailto:${escapeHtml(input.replyToEmail)}" style="color:#0f294d;text-decoration:none;">${escapeHtml(input.replyToEmail)}</a></div>`,
-    `<div style="margin-top:4px;font-family:monospace;font-size:11px;color:#94a3b8;">[Ref: ${escapeHtml(input.shortRef)}]</div>`,
+    `<div>${escapeHtml(channel.displayName)} &middot; ${escapeHtml(channel.tagline)} &middot; <a href="mailto:${escapeHtml(input.replyToEmail)}" style="color:#0f294d;text-decoration:none;">${escapeHtml(input.replyToEmail)}</a></div>`,
+    `<div style="margin-top:4px;font-family:monospace;font-size:11px;color:#94a3b8;">${escapeHtml(refTag)}</div>`,
     '</td></tr>',
     '</table>',
     '</body>',
@@ -337,9 +348,13 @@ export async function sendSubmissionAutoAck(input: SubmissionAutoAckInput): Prom
     };
   }
 
-  const fromEmail = process.env.TAYCO_EMAIL_FROM?.trim() || 'info@tayco.llc';
-  const replyToEmail = process.env.TAYCO_REPLY_TO_EMAIL?.trim() || 'info@tayco.llc';
+  const channel = resolveMailChannelForMailbox(input.recipientMailbox, input.brandId);
+  const fromEmail =
+    (channel.id === 'tayco' ? process.env.TAYCO_EMAIL_FROM?.trim() : undefined) || channel.fromEmail;
+  const replyToEmail =
+    (channel.id === 'tayco' ? process.env.TAYCO_REPLY_TO_EMAIL?.trim() : undefined) || channel.replyToEmail;
   const shortRef = (input.id || 'REQUEST').slice(0, 8).toUpperCase();
+  const refTag = formatReferenceTag(channel, shortRef);
   const recipientName = (input.senderName || '').trim() || 'there';
   const summaryLines = [
     `Reference ID: ${shortRef}`,
@@ -349,16 +364,18 @@ export async function sendSubmissionAutoAck(input: SubmissionAutoAckInput): Prom
   ];
 
   const categoryFollowup =
-    classification.category === 'vendor_subcontractor'
-      ? 'Our operations and vendor onboarding team will review your capabilities and follow up within 24 business hours with next steps for COI/W-9 onboarding.'
-      : classification.category === 'investor_partner'
-        ? 'Our executive team has received your inquiry and will reach out within 24 business hours to coordinate a brief overview call.'
-        : 'Our estimating team is reviewing your project scope and will follow up within 24 business hours to coordinate a scoping call or site inspection.';
+    channel.id === 'tayco'
+      ? classification.category === 'vendor_subcontractor'
+        ? 'Our operations and vendor onboarding team will review your capabilities and follow up within 24 business hours with next steps for COI/W-9 onboarding.'
+        : classification.category === 'investor_partner'
+          ? 'Our executive team has received your inquiry and will reach out within 24 business hours to coordinate a brief overview call.'
+          : 'Our estimating team is reviewing your project scope and will follow up within 24 business hours to coordinate a scoping call or site inspection.'
+      : 'Our team has logged your inquiry and will follow up within 24 business hours.';
 
   const plainBody = [
     `Hi ${recipientName},`,
     '',
-    'Thank you for contacting TAYCO LLC. We have received your submission and logged it with our team.',
+    `Thank you for contacting ${channel.displayName}. We have received your submission and logged it with our team.`,
     '',
     summaryLines.join('\n'),
     '',
@@ -367,16 +384,17 @@ export async function sendSubmissionAutoAck(input: SubmissionAutoAckInput): Prom
     `If you have additional details, drawings, or urgent timing, simply reply to this email (${replyToEmail}).`,
     '',
     'Best regards,',
-    'TAYCO LLC',
-    `${replyToEmail} | https://tayco.llc`,
+    channel.displayName,
+    `${replyToEmail} | ${channel.websiteUrl}`,
     '',
-    `[Ref: ${shortRef}]`,
+    refTag,
   ].join('\n');
 
-  const html = buildTaycoBrandedHtml({
-    eyebrow: 'TAYCO LLC · Request Confirmation',
+  const html = buildBrandedEmailHtml({
+    channel,
+    eyebrow: `${channel.displayName} · Request Confirmation`,
     heading: 'We Received Your Inquiry',
-    bodyText: plainBody.replace(new RegExp(`\\n*\\[Ref: ${shortRef}\\]$`), ''),
+    bodyText: plainBody.replace(new RegExp(`\\n*${refTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`), ''),
     shortRef,
     replyToEmail,
   });
@@ -386,13 +404,15 @@ export async function sendSubmissionAutoAck(input: SubmissionAutoAckInput): Prom
       from: fromEmail,
       to: toEmail,
       replyTo: replyToEmail,
-      subject: `We received your request — TAYCO LLC [Ref: ${shortRef}]`,
+      subject: `We received your request — ${channel.displayName} ${refTag}`,
       text: plainBody,
       html,
       headers: {
         'Auto-Submitted': 'auto-replied',
         'X-TAYCO-Reference': shortRef,
+        'X-Brand-Channel': channel.id,
       },
+      config: resolveSmtpConfigForChannel(channel),
     });
     return {
       ok: true,
@@ -422,11 +442,15 @@ export interface AdminSubmissionReplyInput {
   bodyText: string;
   fromEmail?: string;
   replyTo?: string;
+  brandId?: string;
+  inReplyTo?: string | null;
+  references?: string | null;
   sendStalwart?: typeof sendStalwartEmail;
 }
 
 export interface AdminSubmissionReplyResult {
   ok: boolean;
+  brandId: string;
   fromEmail: string;
   replyTo: string;
   providerId?: string;
@@ -434,34 +458,92 @@ export interface AdminSubmissionReplyResult {
 }
 
 /**
- * Sends a direct admin reply from the TAYCO Portal via Stalwart SMTP with plain-text + branded HTML.
+ * Sends a direct admin reply from the portal via Stalwart SMTP using the selected brand channel's locked identity.
  */
 export async function sendAdminSubmissionReply(
   input: AdminSubmissionReplyInput,
 ): Promise<AdminSubmissionReplyResult> {
-  const fromEmail = (input.fromEmail || process.env.TAYCO_EMAIL_FROM || 'info@tayco.llc').trim();
-  const replyTo = (input.replyTo || process.env.TAYCO_REPLY_TO_EMAIL || 'info@tayco.llc').trim();
+  const channel = input.brandId
+    ? getMailChannelById(input.brandId)
+    : resolveMailChannelForMailbox(input.fromEmail || process.env.TAYCO_EMAIL_FROM || 'info@tayco.llc');
+
+  if (!channel) {
+    const fallbackFrom = (input.fromEmail || '').trim().toLowerCase();
+    return {
+      ok: false,
+      brandId: (input.brandId || '').trim().toLowerCase() || 'unknown',
+      fromEmail: fallbackFrom,
+      replyTo: (input.replyTo || fallbackFrom).trim().toLowerCase(),
+      error: `Unknown mail channel "${input.brandId}".`,
+    };
+  }
+
+  const fromEmail = (
+    input.fromEmail ||
+    (channel.id === 'tayco' ? process.env.TAYCO_EMAIL_FROM : undefined) ||
+    channel.fromEmail
+  )
+    .trim()
+    .toLowerCase();
+  const replyTo = (input.replyTo || fromEmail || channel.replyToEmail).trim().toLowerCase();
   const toEmail = (input.toEmail || '').trim().toLowerCase();
 
+  if (!isEmailAllowedForChannel(channel, fromEmail)) {
+    return {
+      ok: false,
+      brandId: channel.id,
+      fromEmail,
+      replyTo,
+      error: `Sender address ${fromEmail || '(empty)'} is not permitted for channel ${channel.displayName}.`,
+    };
+  }
+
+  if (!isEmailAllowedForChannel(channel, replyTo)) {
+    return {
+      ok: false,
+      brandId: channel.id,
+      fromEmail,
+      replyTo,
+      error: `Reply-To address ${replyTo} is not permitted for channel ${channel.displayName}.`,
+    };
+  }
+
   if (!SIMPLE_EMAIL_RE.test(toEmail)) {
-    return { ok: false, fromEmail, replyTo, error: 'Recipient email address is invalid.' };
+    return { ok: false, brandId: channel.id, fromEmail, replyTo, error: 'Recipient email address is invalid.' };
   }
   const sendFn = input.sendStalwart ?? sendStalwartEmail;
-  if (!input.sendStalwart && !isStalwartConfigured()) {
-    return { ok: false, fromEmail, replyTo, error: 'Stalwart SMTP is not configured.' };
+  const hostConfigured = Boolean(process.env.STALWART_SMTP_HOST?.trim());
+  if (!input.sendStalwart && !isStalwartConfigured() && !(hostConfigured && channel.smtpAuthConfigured)) {
+    return { ok: false, brandId: channel.id, fromEmail, replyTo, error: 'Stalwart SMTP is not configured.' };
   }
 
   const shortRef = input.submissionId.slice(0, 8).toUpperCase();
+  const refFooter = formatReferenceTag(channel, shortRef);
   const cleanBody = input.bodyText.trim();
-  const refFooter = `[Ref: ${shortRef}]`;
-  const textWithRef = cleanBody.includes(refFooter) ? cleanBody : `${cleanBody}\n\n--\nTAYCO LLC | ${replyTo}\n${refFooter}`;
-  const html = buildTaycoBrandedHtml({
-    eyebrow: 'TAYCO LLC · Direct Response',
+  const textWithRef = cleanBody.includes(refFooter)
+    ? cleanBody
+    : `${cleanBody}\n\n--\n${channel.displayName} | ${replyTo}\n${refFooter}`;
+  const html = buildBrandedEmailHtml({
+    channel,
+    eyebrow: `${channel.displayName} · Direct Response`,
     heading: input.subject.trim(),
     bodyText: cleanBody,
     shortRef,
     replyToEmail: replyTo,
   });
+
+  const headers: Record<string, string> = {
+    'X-TAYCO-Reference': shortRef,
+    'X-Brand-Channel': channel.id,
+  };
+  if (input.inReplyTo?.trim()) {
+    const cleanReplyId = input.inReplyTo.trim().replace(/[\r\n]+/g, ' ');
+    headers['In-Reply-To'] = cleanReplyId;
+    const baseRefs = (input.references || '').trim().replace(/[\r\n]+/g, ' ');
+    headers.References = baseRefs ? `${baseRefs} ${cleanReplyId}` : cleanReplyId;
+  } else if (input.references?.trim()) {
+    headers.References = input.references.trim().replace(/[\r\n]+/g, ' ');
+  }
 
   try {
     const result = await sendFn({
@@ -471,12 +553,12 @@ export async function sendAdminSubmissionReply(
       subject: input.subject.trim(),
       text: textWithRef,
       html,
-      headers: {
-        'X-TAYCO-Reference': shortRef,
-      },
+      headers,
+      config: resolveSmtpConfigForChannel(channel),
     });
     return {
       ok: true,
+      brandId: channel.id,
       fromEmail,
       replyTo,
       providerId: result.messageId || result.queueId,
@@ -485,10 +567,12 @@ export async function sendAdminSubmissionReply(
     const message = err instanceof Error ? err.message : 'Unable to send reply via SMTP.';
     console.error('TAYCO admin reply failed', {
       submissionId: input.submissionId,
+      brandId: channel.id,
       error: message,
     });
     return {
       ok: false,
+      brandId: channel.id,
       fromEmail,
       replyTo,
       error: message,
@@ -512,21 +596,27 @@ export async function notifyAdminInboundEmail(
   if (recipients.length === 0 || (!control.sendStalwart && !isStalwartConfigured())) {
     return { notified: false, skipped: true };
   }
+  const channel = resolveMailChannelForMailbox(
+    submission.recipientMailbox || submission.location,
+    submission.brandId,
+  );
   const fromEmail = process.env.TAYCO_EMAIL_FROM?.trim() || 'info@tayco.llc';
   const shortRef = submission.id.slice(0, 8).toUpperCase();
-  const subject = `TAYCO [${classification.label} · ${classification.priority.toUpperCase()}]: inbound email from ${submission.senderName || submission.senderEmail}`;
+  const refTag = formatReferenceTag(channel, shortRef);
+  const subject = `${channel.shortLabel} [${classification.label} · ${classification.priority.toUpperCase()}]: inbound email from ${submission.senderName || submission.senderEmail}`;
   const text = [
-    'A new inbound email has been classified in your TAYCO Admin Inbox.',
+    `A new inbound email has been classified in your ${channel.displayName} inbox channel.`,
+    `Channel: ${channel.displayName} (${channel.domain})`,
     `Reference: ${submission.id}`,
     `Classification: ${classification.label} (${classification.priority.toUpperCase()} priority, ${classification.confidencePct}%)`,
     ...(classification.reasons.length > 0 ? [`Signals: ${classification.reasons.join(', ')}`] : []),
     `From: ${submission.senderName} <${submission.senderEmail}>`,
-    `To: ${submission.location || 'info@tayco.llc'}`,
+    `To: ${submission.recipientMailbox || submission.location || channel.fromEmail}`,
     `Subject: ${submission.companyOrType || '(No subject)'}`,
     '',
     submission.summary.slice(0, 1000),
     '',
-    `Sign in to your TAYCO Portal to review and reply directly. [Ref: ${shortRef}]`,
+    `Sign in to your Portal Inbox (${channel.shortLabel} filter) to review and reply directly as ${channel.fromEmail}. ${refTag}`,
   ].join('\n');
 
   try {
@@ -536,13 +626,17 @@ export async function notifyAdminInboundEmail(
       replyTo: submission.senderEmail,
       subject,
       text,
-      headers: { 'X-TAYCO-Reference': shortRef },
+      headers: {
+        'X-TAYCO-Reference': shortRef,
+        'X-Brand-Channel': channel.id,
+      },
     });
     return { notified: true, providerId: res.messageId || res.queueId };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'smtp_error';
     console.error('TAYCO inbound email admin notify failed', {
       submissionId: submission.id,
+      brandId: channel.id,
       error: message,
     });
     return { notified: false, error: message };
