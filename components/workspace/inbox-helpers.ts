@@ -160,6 +160,7 @@ export const FALLBACK_PUBLIC_CHANNELS: PublicMailChannel[] = [
       "general@taysupply.com",
       "randolf@taysupply.com",
       "postmaster@taysupply.com",
+      "noreply@taysupply.com",
     ],
     senderProfiles: [
       { email: "info@taysupply.com", defaultDisplayName: "TaySupply", roleLabel: "General Desk" },
@@ -174,6 +175,7 @@ export const FALLBACK_PUBLIC_CHANNELS: PublicMailChannel[] = [
       { email: "general@taysupply.com", defaultDisplayName: "TaySupply General Desk", roleLabel: "General Inbox" },
       { email: "randolf@taysupply.com", defaultDisplayName: "Randolf Joan — TaySupply", roleLabel: "Executive / Director" },
       { email: "postmaster@taysupply.com", defaultDisplayName: "TaySupply Postmaster", roleLabel: "System Postmaster" },
+      { email: "noreply@taysupply.com", defaultDisplayName: "TaySupply Notifications", roleLabel: "Automated / Verification" },
     ],
     refPrefix: "TS",
     tagline: "Commercial Materials & Supply Fulfillment",

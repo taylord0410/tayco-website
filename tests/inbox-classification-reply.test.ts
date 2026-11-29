@@ -1201,6 +1201,7 @@ test('Compose Triad (Domain -> All 12 Mailboxes -> Display Name), Cc/Bcc, multip
       'general@taysupply.com',
       'randolf@taysupply.com',
       'postmaster@taysupply.com',
+      'noreply@taysupply.com',
     ]) {
       assert.ok(tsChannel.allowedAddresses.includes(addr), `Missing ${addr}`);
       assert.ok(

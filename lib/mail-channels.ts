@@ -270,6 +270,7 @@ function buildDefaultChannels(): MailChannelConfig[] {
     'general@taysupply.com',
     'randolf@taysupply.com',
     'postmaster@taysupply.com',
+    'noreply@taysupply.com',
   ]);
 
   const taysupply: MailChannelConfig = {
@@ -295,6 +296,7 @@ function buildDefaultChannels(): MailChannelConfig[] {
       'general@taysupply.com': { defaultDisplayName: 'TaySupply General', roleLabel: 'General Inquiries' },
       'randolf@taysupply.com': { defaultDisplayName: 'Randolf Joan — TaySupply', roleLabel: 'Executive Direct' },
       'postmaster@taysupply.com': { defaultDisplayName: 'TaySupply Postmaster', roleLabel: 'Postmaster / DMARC' },
+      'noreply@taysupply.com': { defaultDisplayName: 'TaySupply Notifications', roleLabel: 'Automated / Verification' },
     }),
     refPrefix: 'TS',
     tagline: 'Commercial Materials & Supply Fulfillment',
