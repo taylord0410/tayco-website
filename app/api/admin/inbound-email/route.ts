@@ -1,13 +1,18 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { ErpError, ingestInboundWebsiteEmail } from '@/lib/erp';
+import {
+  safeMimeForFilename,
+  sanitizeAttachmentFilename,
+  saveEncryptedInboxAttachment,
+  type StoredEmailAttachmentMeta,
+} from '@/lib/mail-attachments';
 import { notifyAdminInboundEmail } from '@/lib/notifications';
 import {
   mergeThreatAssessments,
   scanTextThreat,
   scanUploadedFileThreat,
   summarizeThreatScan,
-  type CompactThreatScan,
   type ThreatAssessment,
 } from '@/lib/threat-scanner';
 
@@ -94,6 +99,12 @@ export async function POST(request: Request) {
       : typeof toRaw === 'string'
         ? toRaw.trim()
         : '';
+    const ccRaw = body.cc;
+    const cc = Array.isArray(ccRaw)
+      ? ccRaw.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).join(', ') || undefined
+      : typeof ccRaw === 'string'
+        ? ccRaw.trim() || undefined
+        : undefined;
     const subject = typeof body.subject === 'string' ? body.subject.trim() : '(No subject)';
     const text = typeof body.text === 'string' ? body.text : undefined;
     const html = typeof body.html === 'string' ? body.html : undefined;
@@ -126,21 +137,19 @@ export async function POST(request: Request) {
     }
 
     const attachmentNames: string[] = [];
-    const scannedAttachments: Array<{
-      filename: string;
-      contentType?: string;
-      sizeBytes?: number;
-      securityScan?: CompactThreatScan;
-    }> = [];
+    const scannedAttachments: StoredEmailAttachmentMeta[] = [];
+    const cleanBuffers: Array<{ attId: string; buffer: Buffer }> = [];
     const threatAssessments: ThreatAssessment[] = [];
 
     for (const rawAtt of rawAttachments.slice(0, MAX_ATTACHMENTS)) {
       if (!rawAtt || typeof rawAtt !== 'object') continue;
       const att = rawAtt as Record<string, unknown>;
-      const filename = typeof att.filename === 'string' ? att.filename.trim() : '';
-      if (!filename) continue;
-      attachmentNames.push(filename);
-      const contentType = typeof att.contentType === 'string' ? att.contentType.trim() : undefined;
+      const rawFilename = typeof att.filename === 'string' ? att.filename.trim() : '';
+      if (!rawFilename) continue;
+      attachmentNames.push(rawFilename);
+      const safeFilename = sanitizeAttachmentFilename(rawFilename);
+      const declaredContentType = typeof att.contentType === 'string' ? att.contentType.trim() : undefined;
+      const normalizedContentType = safeMimeForFilename(safeFilename, declaredContentType);
       const contentBase64 = typeof att.contentBase64 === 'string' ? att.contentBase64.trim() : '';
 
       if (contentBase64) {
@@ -148,29 +157,48 @@ export async function POST(request: Request) {
         if (estimatedBytes <= MAX_ATTACHMENT_BINARY_BYTES + 1024) {
           const decoded = Buffer.from(contentBase64, 'base64');
           if (decoded.length <= MAX_ATTACHMENT_BINARY_BYTES) {
-            const fileScan = scanUploadedFileThreat(decoded, filename, contentType);
+            const fileScan = scanUploadedFileThreat(decoded, rawFilename, declaredContentType);
             threatAssessments.push(fileScan);
+            const attId = randomUUID();
+            const isQuarantinedAtt = fileScan.verdict === 'quarantined';
+            const sha256 = createHash('sha256').update(decoded).digest('hex');
+            if (!isQuarantinedAtt) {
+              cleanBuffers.push({ attId, buffer: decoded });
+            }
             scannedAttachments.push({
-              filename,
-              contentType,
+              id: attId,
+              filename: safeFilename,
+              contentType: normalizedContentType,
               sizeBytes: decoded.length,
+              sha256,
+              downloadable: !isQuarantinedAtt,
+              quarantined: isQuarantinedAtt,
               securityScan: summarizeThreatScan(fileScan),
             });
             continue;
           }
         }
-        const oversizedScan = scanUploadedFileThreat(Buffer.alloc(0), filename, contentType);
+        const oversizedScan = scanUploadedFileThreat(Buffer.alloc(0), rawFilename, declaredContentType);
         threatAssessments.push(oversizedScan);
         scannedAttachments.push({
-          filename,
-          contentType,
+          filename: safeFilename,
+          contentType: normalizedContentType,
           sizeBytes: estimatedBytes,
+          downloadable: false,
+          quarantined: oversizedScan.verdict === 'quarantined',
           securityScan: summarizeThreatScan(oversizedScan),
         });
       } else {
+        const metadataScan = scanUploadedFileThreat(Buffer.alloc(0), rawFilename, declaredContentType);
+        if (metadataScan.findings.length > 0) {
+          threatAssessments.push(metadataScan);
+        }
         scannedAttachments.push({
-          filename,
-          contentType,
+          filename: safeFilename,
+          contentType: normalizedContentType,
+          downloadable: false,
+          quarantined: metadataScan.verdict === 'quarantined',
+          securityScan: metadataScan.findings.length > 0 ? summarizeThreatScan(metadataScan) : undefined,
         });
       }
     }
@@ -187,10 +215,13 @@ export async function POST(request: Request) {
     const combinedAssessment =
       threatAssessments.length > 1 ? mergeThreatAssessments(threatAssessments) : textScan;
 
+    const candidateSubmissionId = randomUUID();
     const ingested = ingestInboundWebsiteEmail({
+      id: candidateSubmissionId,
       from,
       fromName,
       to,
+      cc,
       subject,
       text,
       html,
@@ -202,6 +233,17 @@ export async function POST(request: Request) {
       attachments: scannedAttachments.length > 0 ? scannedAttachments : undefined,
       securityScan: combinedAssessment,
     });
+
+    if (
+      !ingested.deduplicated &&
+      ingested.id === candidateSubmissionId &&
+      ingested.threatAssessment.verdict !== 'quarantined' &&
+      cleanBuffers.length > 0
+    ) {
+      for (const entry of cleanBuffers) {
+        saveEncryptedInboxAttachment(ingested.id, entry.attId, entry.buffer);
+      }
+    }
 
     const isQuarantined = ingested.threatAssessment.verdict === 'quarantined';
     if (isQuarantined) {

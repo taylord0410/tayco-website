@@ -14,15 +14,23 @@ export interface MailChannelTheme {
   pillActiveClass: string;
 }
 
+export interface SenderProfile {
+  email: string;
+  defaultDisplayName: string;
+  roleLabel: string;
+}
+
 export interface PublicMailChannel {
   id: string;
   displayName: string;
+  defaultFromName: string;
   shortLabel: string;
   domain: string;
   fromEmail: string;
   replyToEmail: string;
   allowedDomains: string[];
   allowedAddresses: string[];
+  senderProfiles: SenderProfile[];
   refPrefix: string;
   tagline: string;
   websiteUrl: string;
@@ -38,6 +46,37 @@ export interface MailChannelConfig extends PublicMailChannel {
 const SIMPLE_EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const CHANNEL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const UNSAFE_DISPLAY_NAME_RE = /[\r\n\0<>"]|[\u202A-\u202E\u2066-\u2069\u200B\u200C\u200D\uFEFF\u2060]/g;
+
+export function sanitizeSenderDisplayName(raw: string | undefined, fallback: string): string {
+  const cleanFallback = (fallback || '').replace(UNSAFE_DISPLAY_NAME_RE, ' ').replace(/\s+/g, ' ').trim().slice(0, 96);
+  const cleaned = (raw || '').replace(UNSAFE_DISPLAY_NAME_RE, ' ').replace(/\s+/g, ' ').trim().slice(0, 96);
+  return cleaned || cleanFallback;
+}
+
+export function formatFromHeader(displayName: string | undefined, email: string): string {
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanName = sanitizeSenderDisplayName(displayName, '');
+  return cleanName ? `${cleanName} <${cleanEmail}>` : cleanEmail;
+}
+
+function buildSenderProfiles(
+  addresses: string[],
+  defaultDisplayName: string,
+  presets: Record<string, { defaultDisplayName: string; roleLabel: string }>,
+): SenderProfile[] {
+  return addresses.map((email) => {
+    const preset = presets[email];
+    if (preset) return { email, ...preset };
+    const local = email.split('@')[0] || email;
+    const titled = local.charAt(0).toUpperCase() + local.slice(1);
+    return {
+      email,
+      defaultDisplayName: `${defaultDisplayName} ${titled}`.trim(),
+      roleLabel: titled,
+    };
+  });
+}
 
 export const MAIL_CHANNEL_THEMES: Record<MailChannelAccentKey, MailChannelTheme> = {
   amber: {
@@ -167,9 +206,23 @@ function buildDefaultChannels(): MailChannelConfig[] {
   const taysupplySmtpUser = process.env.TAYSUPPLY_SMTP_USER?.trim() || undefined;
   const taysupplySmtpPass = process.env.TAYSUPPLY_SMTP_PASS || undefined;
 
+  const taycoAllowedAddresses = dedupeLowerEmails([
+    taycoFrom,
+    taycoReplyTo,
+    'info@tayco.llc',
+    'vendors@tayco.llc',
+    'estimating@tayco.llc',
+    'general@tayco.llc',
+    'sales@tayco.llc',
+    'support@tayco.llc',
+    'randolf@tayco.llc',
+    'postmaster@tayco.llc',
+  ]);
+
   const tayco: MailChannelConfig = {
     id: 'tayco',
     displayName: 'TAYCO LLC',
+    defaultFromName: 'TAYCO LLC',
     shortLabel: 'TAYCO',
     domain: 'tayco.llc',
     fromEmail: taycoFrom,
@@ -182,19 +235,17 @@ function buildDefaultChannels(): MailChannelConfig[] {
       taycoFromDom,
       taycoReplyDom,
     ]),
-    allowedAddresses: dedupeLowerEmails([
-      taycoFrom,
-      taycoReplyTo,
-      'info@tayco.llc',
-      'vendors@tayco.llc',
-      'estimating@tayco.llc',
-      'general@tayco.llc',
-      'sales@tayco.llc',
-      'support@tayco.llc',
-      'postmaster@tayco.llc',
-      'randolf@tayco.llc',
-      'noreply@tayco.llc',
-    ]),
+    allowedAddresses: taycoAllowedAddresses,
+    senderProfiles: buildSenderProfiles(taycoAllowedAddresses, 'TAYCO', {
+      'info@tayco.llc': { defaultDisplayName: 'TAYCO LLC', roleLabel: 'Corporate Desk' },
+      'vendors@tayco.llc': { defaultDisplayName: 'TAYCO Vendor Relations', roleLabel: 'Vendors & Subs' },
+      'estimating@tayco.llc': { defaultDisplayName: 'TAYCO Estimating', roleLabel: 'Bids & Estimates' },
+      'general@tayco.llc': { defaultDisplayName: 'TAYCO Inquiries', roleLabel: 'General' },
+      'sales@tayco.llc': { defaultDisplayName: 'TAYCO Commercial Sales', roleLabel: 'Commercial Sales' },
+      'support@tayco.llc': { defaultDisplayName: 'TAYCO Client Support', roleLabel: 'Support' },
+      'randolf@tayco.llc': { defaultDisplayName: 'Randolf Joan — TAYCO', roleLabel: 'Executive Direct' },
+      'postmaster@tayco.llc': { defaultDisplayName: 'TAYCO Postmaster', roleLabel: 'Postmaster / DMARC' },
+    }),
     refPrefix: 'TY',
     tagline: 'Turnkey Commercial & Roofing Execution',
     websiteUrl: 'https://tayco.llc',
@@ -204,22 +255,47 @@ function buildDefaultChannels(): MailChannelConfig[] {
     smtpAuthConfigured: Boolean(taycoSmtpUser && taycoSmtpPass),
   };
 
+  const taysupplyAllowedAddresses = dedupeLowerEmails([
+    taysupplyFrom,
+    taysupplyReplyTo,
+    'info@taysupply.com',
+    'sales@taysupply.com',
+    'orders@taysupply.com',
+    'quotes@taysupply.com',
+    'vendors@taysupply.com',
+    'estimating@taysupply.com',
+    'billing@taysupply.com',
+    'shipping@taysupply.com',
+    'support@taysupply.com',
+    'general@taysupply.com',
+    'randolf@taysupply.com',
+    'postmaster@taysupply.com',
+  ]);
+
   const taysupply: MailChannelConfig = {
     id: 'taysupply',
     displayName: 'TaySupply',
+    defaultFromName: 'TaySupply',
     shortLabel: 'TaySupply',
     domain: 'taysupply.com',
     fromEmail: taysupplyFrom,
     replyToEmail: taysupplyReplyTo,
     allowedDomains: dedupeLowerDomains(['taysupply.com', taysupplyFromDom, taysupplyReplyDom]),
-    allowedAddresses: dedupeLowerEmails([
-      taysupplyFrom,
-      taysupplyReplyTo,
-      'info@taysupply.com',
-      'sales@taysupply.com',
-      'support@taysupply.com',
-      'postmaster@taysupply.com',
-    ]),
+    allowedAddresses: taysupplyAllowedAddresses,
+    senderProfiles: buildSenderProfiles(taysupplyAllowedAddresses, 'TaySupply', {
+      'info@taysupply.com': { defaultDisplayName: 'TaySupply', roleLabel: 'Primary Desk' },
+      'sales@taysupply.com': { defaultDisplayName: 'TaySupply Sales', roleLabel: 'Commercial Sales' },
+      'orders@taysupply.com': { defaultDisplayName: 'TaySupply Orders', roleLabel: 'Orders & Fulfillment' },
+      'quotes@taysupply.com': { defaultDisplayName: 'TaySupply Quotes', roleLabel: 'Material Quotes' },
+      'vendors@taysupply.com': { defaultDisplayName: 'TaySupply Vendors', roleLabel: 'Suppliers & Vendors' },
+      'estimating@taysupply.com': { defaultDisplayName: 'TaySupply Estimating', roleLabel: 'Bids & Takeoffs' },
+      'billing@taysupply.com': { defaultDisplayName: 'TaySupply Billing', roleLabel: 'Billing & Invoices' },
+      'shipping@taysupply.com': { defaultDisplayName: 'TaySupply Shipping', roleLabel: 'Logistics & Delivery' },
+      'support@taysupply.com': { defaultDisplayName: 'TaySupply Support', roleLabel: 'Customer Support' },
+      'general@taysupply.com': { defaultDisplayName: 'TaySupply General', roleLabel: 'General Inquiries' },
+      'randolf@taysupply.com': { defaultDisplayName: 'Randolf Joan — TaySupply', roleLabel: 'Executive Direct' },
+      'postmaster@taysupply.com': { defaultDisplayName: 'TaySupply Postmaster', roleLabel: 'Postmaster / DMARC' },
+    }),
     refPrefix: 'TS',
     tagline: 'Commercial Materials & Supply Fulfillment',
     websiteUrl: 'https://taysupply.com',
@@ -320,15 +396,29 @@ function parseCustomChannels(
       existing?.theme.accentKey || accentOrder[extraIdx % accentOrder.length];
     extraIdx += 1;
 
+    const defaultFromName = sanitizeSenderDisplayName(
+      typeof rec.defaultFromName === 'string' ? rec.defaultFromName : undefined,
+      existing?.defaultFromName || displayName,
+    );
+    const mergedPresets: Record<string, { defaultDisplayName: string; roleLabel: string }> = {};
+    for (const p of existing?.senderProfiles || []) {
+      mergedPresets[p.email] = {
+        defaultDisplayName: p.defaultDisplayName,
+        roleLabel: p.roleLabel,
+      };
+    }
+
     byId.set(id, {
       id,
       displayName,
+      defaultFromName,
       shortLabel,
       domain,
       fromEmail,
       replyToEmail,
       allowedDomains,
       allowedAddresses,
+      senderProfiles: buildSenderProfiles(allowedAddresses, defaultFromName, mergedPresets),
       refPrefix,
       tagline,
       websiteUrl,
@@ -436,6 +526,14 @@ export function resolvePreferredReplyFromEmail(
 export function formatReferenceTag(channel: PublicMailChannel, shortRef: string): string {
   const upperRef = shortRef.toUpperCase();
   return channel.id === 'tayco' ? `[Ref: ${upperRef}]` : `[Ref: ${channel.refPrefix}-${upperRef}]`;
+}
+
+export function resolveSenderProfile(
+  channel: PublicMailChannel,
+  email: string,
+): SenderProfile | undefined {
+  const clean = email.trim().toLowerCase();
+  return channel.senderProfiles.find((p) => p.email === clean);
 }
 
 export function resolveSmtpConfigForChannel(

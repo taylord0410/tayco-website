@@ -1,17 +1,19 @@
 import { database, ErpError, type WebsiteSubmissionItem } from './erp';
 import type { Actor } from './auth';
-import { isStalwartConfigured, sendStalwartEmail } from './stalwart-mailer';
+import { isStalwartConfigured, sendStalwartEmail, type Rfc5322Attachment } from './stalwart-mailer';
 import {
   classifyWebsiteSubmission,
   type ClassifySubmissionInput,
   type SubmissionClassification,
 } from './inbox-classifier';
 import {
+  formatFromHeader,
   formatReferenceTag,
   getMailChannelById,
   isEmailAllowedForChannel,
   resolveMailChannelForMailbox,
   resolveSmtpConfigForChannel,
+  sanitizeSenderDisplayName,
   type PublicMailChannel,
 } from './mail-channels';
 
@@ -438,13 +440,17 @@ export interface AdminSubmissionReplyInput {
   submissionId: string;
   toEmail: string;
   toName?: string;
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   bodyText: string;
   fromEmail?: string;
+  fromName?: string;
   replyTo?: string;
   brandId?: string;
   inReplyTo?: string | null;
   references?: string | null;
+  attachments?: Rfc5322Attachment[];
   sendStalwart?: typeof sendStalwartEmail;
 }
 
@@ -452,9 +458,49 @@ export interface AdminSubmissionReplyResult {
   ok: boolean;
   brandId: string;
   fromEmail: string;
+  fromName: string;
   replyTo: string;
+  cc?: string[];
+  bcc?: string[];
   providerId?: string;
   error?: string;
+}
+
+export interface AdminComposeEmailInput {
+  brandId: string;
+  fromEmail: string;
+  fromName?: string;
+  replyTo?: string;
+  toEmails: string[];
+  ccEmails?: string[];
+  bccEmails?: string[];
+  subject: string;
+  bodyText: string;
+  attachments?: Rfc5322Attachment[];
+  sendStalwart?: typeof sendStalwartEmail;
+}
+
+export interface AdminComposeEmailResult {
+  ok: boolean;
+  brandId: string;
+  fromEmail: string;
+  fromName: string;
+  replyTo: string;
+  toEmails: string[];
+  ccEmails: string[];
+  bccEmails: string[];
+  providerId?: string;
+  error?: string;
+}
+
+function normalizeEmailArray(raw?: string[]): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const clean = String(item || '').trim().toLowerCase();
+    if (clean) seen.add(clean);
+  }
+  return [...seen];
 }
 
 /**
@@ -473,6 +519,7 @@ export async function sendAdminSubmissionReply(
       ok: false,
       brandId: (input.brandId || '').trim().toLowerCase() || 'unknown',
       fromEmail: fallbackFrom,
+      fromName: sanitizeSenderDisplayName(input.fromName, 'TAYCO'),
       replyTo: (input.replyTo || fallbackFrom).trim().toLowerCase(),
       error: `Unknown mail channel "${input.brandId}".`,
     };
@@ -485,14 +532,18 @@ export async function sendAdminSubmissionReply(
   )
     .trim()
     .toLowerCase();
+  const fromName = sanitizeSenderDisplayName(input.fromName, channel.defaultFromName);
   const replyTo = (input.replyTo || fromEmail || channel.replyToEmail).trim().toLowerCase();
   const toEmail = (input.toEmail || '').trim().toLowerCase();
+  const ccList = normalizeEmailArray(input.cc);
+  const bccList = normalizeEmailArray(input.bcc);
 
   if (!isEmailAllowedForChannel(channel, fromEmail)) {
     return {
       ok: false,
       brandId: channel.id,
       fromEmail,
+      fromName,
       replyTo,
       error: `Sender address ${fromEmail || '(empty)'} is not permitted for channel ${channel.displayName}.`,
     };
@@ -503,18 +554,28 @@ export async function sendAdminSubmissionReply(
       ok: false,
       brandId: channel.id,
       fromEmail,
+      fromName,
       replyTo,
       error: `Reply-To address ${replyTo} is not permitted for channel ${channel.displayName}.`,
     };
   }
 
   if (!SIMPLE_EMAIL_RE.test(toEmail)) {
-    return { ok: false, brandId: channel.id, fromEmail, replyTo, error: 'Recipient email address is invalid.' };
+    return { ok: false, brandId: channel.id, fromEmail, fromName, replyTo, error: 'Recipient email address is invalid.' };
   }
+  for (const addr of [...ccList, ...bccList]) {
+    if (!SIMPLE_EMAIL_RE.test(addr)) {
+      return { ok: false, brandId: channel.id, fromEmail, fromName, replyTo, error: `Invalid recipient email address: ${addr}` };
+    }
+  }
+  if (1 + ccList.length + bccList.length > 20) {
+    return { ok: false, brandId: channel.id, fromEmail, fromName, replyTo, error: 'At most 20 total recipients are permitted per message.' };
+  }
+
   const sendFn = input.sendStalwart ?? sendStalwartEmail;
   const hostConfigured = Boolean(process.env.STALWART_SMTP_HOST?.trim());
   if (!input.sendStalwart && !isStalwartConfigured() && !(hostConfigured && channel.smtpAuthConfigured)) {
-    return { ok: false, brandId: channel.id, fromEmail, replyTo, error: 'Stalwart SMTP is not configured.' };
+    return { ok: false, brandId: channel.id, fromEmail, fromName, replyTo, error: 'Stalwart SMTP is not configured.' };
   }
 
   const shortRef = input.submissionId.slice(0, 8).toUpperCase();
@@ -522,7 +583,7 @@ export async function sendAdminSubmissionReply(
   const cleanBody = input.bodyText.trim();
   const textWithRef = cleanBody.includes(refFooter)
     ? cleanBody
-    : `${cleanBody}\n\n--\n${channel.displayName} | ${replyTo}\n${refFooter}`;
+    : `${cleanBody}\n\n--\n${fromName || channel.displayName} | ${replyTo}\n${refFooter}`;
   const html = buildBrandedEmailHtml({
     channel,
     eyebrow: `${channel.displayName} · Direct Response`,
@@ -547,20 +608,26 @@ export async function sendAdminSubmissionReply(
 
   try {
     const result = await sendFn({
-      from: fromEmail,
+      from: formatFromHeader(fromName, fromEmail),
       to: toEmail,
+      ...(ccList.length > 0 ? { cc: ccList } : {}),
+      ...(bccList.length > 0 ? { bcc: bccList } : {}),
       replyTo,
       subject: input.subject.trim(),
       text: textWithRef,
       html,
       headers,
-      config: resolveSmtpConfigForChannel(channel),
+      ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
+      config: { ...resolveSmtpConfigForChannel(channel), from: fromEmail },
     });
     return {
       ok: true,
       brandId: channel.id,
       fromEmail,
+      fromName,
       replyTo,
+      ...(ccList.length > 0 ? { cc: ccList } : {}),
+      ...(bccList.length > 0 ? { bcc: bccList } : {}),
       providerId: result.messageId || result.queueId,
     };
   } catch (err) {
@@ -574,7 +641,143 @@ export async function sendAdminSubmissionReply(
       ok: false,
       brandId: channel.id,
       fromEmail,
+      fromName,
       replyTo,
+      error: message,
+    };
+  }
+}
+
+/**
+ * Sends a standalone outbound email from the portal using the chosen domain, mailbox, sender display name, and optional attachments.
+ */
+export async function sendAdminComposeEmail(
+  input: AdminComposeEmailInput,
+): Promise<AdminComposeEmailResult> {
+  const channel = getMailChannelById(input.brandId);
+  const toEmails = normalizeEmailArray(input.toEmails);
+  const ccEmails = normalizeEmailArray(input.ccEmails);
+  const bccEmails = normalizeEmailArray(input.bccEmails);
+
+  if (!channel) {
+    const fallbackFrom = (input.fromEmail || '').trim().toLowerCase();
+    return {
+      ok: false,
+      brandId: (input.brandId || '').trim().toLowerCase() || 'unknown',
+      fromEmail: fallbackFrom,
+      fromName: sanitizeSenderDisplayName(input.fromName, 'TAYCO'),
+      replyTo: (input.replyTo || fallbackFrom).trim().toLowerCase(),
+      toEmails,
+      ccEmails,
+      bccEmails,
+      error: `Unknown mail channel "${input.brandId}".`,
+    };
+  }
+
+  const fromEmail = (input.fromEmail || channel.fromEmail).trim().toLowerCase();
+  const fromName = sanitizeSenderDisplayName(input.fromName, channel.defaultFromName);
+  const replyTo = (input.replyTo || fromEmail || channel.replyToEmail).trim().toLowerCase();
+
+  if (!isEmailAllowedForChannel(channel, fromEmail)) {
+    return {
+      ok: false,
+      brandId: channel.id,
+      fromEmail,
+      fromName,
+      replyTo,
+      toEmails,
+      ccEmails,
+      bccEmails,
+      error: `Sender address ${fromEmail || '(empty)'} is not permitted for channel ${channel.displayName}.`,
+    };
+  }
+  if (!isEmailAllowedForChannel(channel, replyTo)) {
+    return {
+      ok: false,
+      brandId: channel.id,
+      fromEmail,
+      fromName,
+      replyTo,
+      toEmails,
+      ccEmails,
+      bccEmails,
+      error: `Reply-To address ${replyTo} is not permitted for channel ${channel.displayName}.`,
+    };
+  }
+  if (toEmails.length === 0) {
+    return { ok: false, brandId: channel.id, fromEmail, fromName, replyTo, toEmails, ccEmails, bccEmails, error: 'At least one To recipient is required.' };
+  }
+  const allRecipients = [...toEmails, ...ccEmails, ...bccEmails];
+  for (const addr of allRecipients) {
+    if (!SIMPLE_EMAIL_RE.test(addr)) {
+      return { ok: false, brandId: channel.id, fromEmail, fromName, replyTo, toEmails, ccEmails, bccEmails, error: `Invalid recipient email address: ${addr}` };
+    }
+  }
+  if (new Set(allRecipients).size > 20) {
+    return { ok: false, brandId: channel.id, fromEmail, fromName, replyTo, toEmails, ccEmails, bccEmails, error: 'At most 20 total recipients are permitted per message.' };
+  }
+
+  const sendFn = input.sendStalwart ?? sendStalwartEmail;
+  const hostConfigured = Boolean(process.env.STALWART_SMTP_HOST?.trim());
+  if (!input.sendStalwart && !isStalwartConfigured() && !(hostConfigured && channel.smtpAuthConfigured)) {
+    return { ok: false, brandId: channel.id, fromEmail, fromName, replyTo, toEmails, ccEmails, bccEmails, error: 'Stalwart SMTP is not configured.' };
+  }
+
+  const shortRef = `${channel.refPrefix}${Date.now().toString(36).slice(-6).toUpperCase()}`.slice(0, 8);
+  const refFooter = formatReferenceTag(channel, shortRef);
+  const cleanBody = input.bodyText.trim();
+  const textWithSig = cleanBody.includes(refFooter)
+    ? cleanBody
+    : `${cleanBody}\n\n--\n${fromName || channel.displayName} | ${replyTo}\n${refFooter}`;
+  const html = buildBrandedEmailHtml({
+    channel,
+    eyebrow: `${channel.displayName} · Official Dispatch`,
+    heading: input.subject.trim(),
+    bodyText: cleanBody,
+    shortRef,
+    replyToEmail: replyTo,
+  });
+
+  try {
+    const result = await sendFn({
+      from: formatFromHeader(fromName, fromEmail),
+      to: toEmails,
+      ...(ccEmails.length > 0 ? { cc: ccEmails } : {}),
+      ...(bccEmails.length > 0 ? { bcc: bccEmails } : {}),
+      replyTo,
+      subject: input.subject.trim(),
+      text: textWithSig,
+      html,
+      headers: {
+        'X-TAYCO-Reference': shortRef,
+        'X-Brand-Channel': channel.id,
+      },
+      ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
+      config: { ...resolveSmtpConfigForChannel(channel), from: fromEmail },
+    });
+    return {
+      ok: true,
+      brandId: channel.id,
+      fromEmail,
+      fromName,
+      replyTo,
+      toEmails,
+      ccEmails,
+      bccEmails,
+      providerId: result.messageId || result.queueId,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to send email via SMTP.';
+    console.error('TAYCO admin compose failed', { brandId: channel.id, error: message });
+    return {
+      ok: false,
+      brandId: channel.id,
+      fromEmail,
+      fromName,
+      replyTo,
+      toEmails,
+      ccEmails,
+      bccEmails,
       error: message,
     };
   }

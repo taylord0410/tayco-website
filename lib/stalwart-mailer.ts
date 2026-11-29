@@ -16,9 +16,17 @@ export interface StalwartConfig {
   timeoutMs: number;
 }
 
+export interface Rfc5322Attachment {
+  filename: string;
+  contentType: string;
+  content: Buffer;
+}
+
 export interface Rfc5322MessageInput {
   from?: string;
   to: string | string[];
+  cc?: string | string[];
+  bcc?: string | string[];
   subject: string;
   text: string;
   html?: string;
@@ -26,6 +34,7 @@ export interface Rfc5322MessageInput {
   date?: Date | string;
   messageId?: string;
   headers?: Record<string, string>;
+  attachments?: Rfc5322Attachment[];
 }
 
 export interface BuiltRfc5322Message {
@@ -79,6 +88,8 @@ const RESERVED_HEADERS = new Set([
   'message-id',
   'from',
   'to',
+  'cc',
+  'bcc',
   'reply-to',
   'subject',
   'mime-version',
@@ -96,6 +107,19 @@ function sanitizeHeaderValue(value: string, label: string): string {
   return trimmed;
 }
 
+function encodeDisplayName(display: string): string {
+  const clean = display
+    .replace(/[\r\n\0<>"]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 96);
+  if (!clean) return '';
+  if (/^[\x20-\x7e]+$/.test(clean)) {
+    return `"${clean}"`;
+  }
+  return `=?UTF-8?B?${Buffer.from(clean, 'utf8').toString('base64')}?=`;
+}
+
 function extractAddress(raw: string, label: string): { headerValue: string; address: string } {
   const clean = sanitizeHeaderValue(raw, label);
   const bracketMatch = clean.match(/^(.*)<([^<>]+)>$/);
@@ -104,9 +128,38 @@ function extractAddress(raw: string, label: string): { headerValue: string; addr
     throw new StalwartMailerError(`Invalid ${label} email address.`, 'INVALID_EMAIL');
   }
   if (!bracketMatch) return { headerValue: addr, address: addr };
-  const display = bracketMatch[1].trim().replaceAll('"', '');
-  const headerValue = display ? `"${display}" <${addr}>` : `<${addr}>`;
+  const encodedDisplay = encodeDisplayName(bracketMatch[1]);
+  const headerValue = encodedDisplay ? `${encodedDisplay} <${addr}>` : `<${addr}>`;
   return { headerValue, address: addr };
+}
+
+function wrapBase6476(buf: Buffer): string {
+  const b64 = buf.toString('base64');
+  if (!b64) return '';
+  const chunks: string[] = [];
+  for (let i = 0; i < b64.length; i += 76) {
+    chunks.push(b64.slice(i, i + 76));
+  }
+  return chunks.join('\r\n');
+}
+
+function sanitizeMimeFilename(raw: string): string {
+  const cleaned = String(raw || '')
+    .split(/[\\/]/)
+    .pop()!
+    .replace(/[\r\n\0"\\;<>]/g, '_')
+    .trim()
+    .slice(0, 140);
+  return cleaned || 'attachment.bin';
+}
+
+function sanitizeMimeType(raw: string): string {
+  const clean = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .split(';')[0]
+    .replace(/[\r\n\0]/g, '');
+  return /^[a-z0-9.+_-]+\/[a-z0-9.+_-]+$/.test(clean) ? clean : 'application/octet-stream';
 }
 
 function formatRfc5322Date(input?: Date | string): string {
@@ -236,8 +289,26 @@ export function buildRfc5322Message(input: Rfc5322MessageInput): BuiltRfc5322Mes
   if (toList.length === 0) {
     throw new StalwartMailerError('At least one recipient email address is required.', 'INVALID_RECIPIENT');
   }
-  const parsedRecipients = toList.map((entry) => extractAddress(entry, 'To'));
-  const uniqueEnvelopeRecipients = [...new Set(parsedRecipients.map((r) => r.address))];
+  const ccList = (input.cc === undefined ? [] : Array.isArray(input.cc) ? input.cc : [input.cc])
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const bccList = (input.bcc === undefined ? [] : Array.isArray(input.bcc) ? input.bcc : [input.bcc])
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+
+  const parsedTo = toList.map((entry) => extractAddress(entry, 'To'));
+  const parsedCc = ccList.map((entry) => extractAddress(entry, 'Cc'));
+  const parsedBcc = bccList.map((entry) => extractAddress(entry, 'Bcc'));
+
+  const uniqueEnvelopeRecipients = [
+    ...new Set([...parsedTo, ...parsedCc, ...parsedBcc].map((r) => r.address)),
+  ];
+  if (uniqueEnvelopeRecipients.length > 20) {
+    throw new StalwartMailerError(
+      'At most 20 total recipients are permitted per email message.',
+      'TOO_MANY_RECIPIENTS',
+    );
+  }
   const domain = fromParsed.address.split('@')[1] || 'taycollc.com';
 
   let messageId: string;
@@ -252,8 +323,12 @@ export function buildRfc5322Message(input: Rfc5322MessageInput): BuiltRfc5322Mes
     `Date: ${formatRfc5322Date(input.date)}`,
     `Message-ID: ${messageId}`,
     `From: ${fromParsed.headerValue}`,
-    `To: ${parsedRecipients.map((r) => r.headerValue).join(', ')}`,
+    `To: ${parsedTo.map((r) => r.headerValue).join(', ')}`,
   ];
+
+  if (parsedCc.length > 0) {
+    headerLines.push(`Cc: ${parsedCc.map((r) => r.headerValue).join(', ')}`);
+  }
 
   if (input.replyTo !== undefined) {
     const replyParsed = extractAddress(input.replyTo, 'Reply-To');
@@ -261,14 +336,14 @@ export function buildRfc5322Message(input: Rfc5322MessageInput): BuiltRfc5322Mes
   }
 
   const hasHtml = typeof input.html === 'string' && input.html.trim().length > 0;
-  const boundary = hasHtml ? `----=_TAYCO_ALT_${randomUUID().replaceAll('-', '')}` : '';
+  const attachments = Array.isArray(input.attachments) ? input.attachments : [];
+  const hasAttachments = attachments.length > 0;
+  const altBoundary = hasHtml ? `----=_TAYCO_ALT_${randomUUID().replaceAll('-', '')}` : '';
+  const mixedBoundary = hasAttachments ? `----=_TAYCO_MIXED_${randomUUID().replaceAll('-', '')}` : '';
 
   headerLines.push(
     `Subject: ${encodeSubjectHeader(input.subject)}`,
     'MIME-Version: 1.0',
-    ...(hasHtml
-      ? [`Content-Type: multipart/alternative; boundary="${boundary}"`]
-      : ['Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: 8bit']),
   );
 
   if (input.headers) {
@@ -282,26 +357,63 @@ export function buildRfc5322Message(input: Rfc5322MessageInput): BuiltRfc5322Mes
   }
 
   const normalizedBody = String(input.text ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
-  let raw: string;
-  if (hasHtml) {
+  const buildTextOrAltPayload = (): { contentTypeHeader: string; bodyPart: string } => {
+    if (!hasHtml) {
+      return {
+        contentTypeHeader: 'Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit',
+        bodyPart: normalizedBody,
+      };
+    }
     const normalizedHtml = String(input.html ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
-    const multipartBody = [
-      `--${boundary}`,
+    const multipartAltBody = [
+      `--${altBoundary}`,
       'Content-Type: text/plain; charset=utf-8',
       'Content-Transfer-Encoding: 8bit',
       '',
       normalizedBody,
-      `--${boundary}`,
+      `--${altBoundary}`,
       'Content-Type: text/html; charset=utf-8',
       'Content-Transfer-Encoding: 8bit',
       '',
       normalizedHtml,
-      `--${boundary}--`,
+      `--${altBoundary}--`,
     ].join('\r\n');
-    raw = `${headerLines.join('\r\n')}\r\n\r\n${multipartBody}`;
+    return {
+      contentTypeHeader: `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+      bodyPart: multipartAltBody,
+    };
+  };
+
+  const primary = buildTextOrAltPayload();
+  let raw: string;
+
+  if (!hasAttachments) {
+    headerLines.push(primary.contentTypeHeader);
+    raw = `${headerLines.join('\r\n')}\r\n\r\n${primary.bodyPart}`;
   } else {
-    raw = `${headerLines.join('\r\n')}\r\n\r\n${normalizedBody}`;
+    headerLines.push(`Content-Type: multipart/mixed; boundary="${mixedBoundary}"`);
+    const parts: string[] = [
+      `--${mixedBoundary}`,
+      primary.contentTypeHeader,
+      '',
+      primary.bodyPart,
+    ];
+    for (const att of attachments) {
+      const safeName = sanitizeMimeFilename(att.filename);
+      const safeType = sanitizeMimeType(att.contentType);
+      parts.push(
+        `--${mixedBoundary}`,
+        `Content-Type: ${safeType}; name="${safeName}"`,
+        `Content-Disposition: attachment; filename="${safeName}"`,
+        'Content-Transfer-Encoding: base64',
+        '',
+        wrapBase6476(att.content),
+      );
+    }
+    parts.push(`--${mixedBoundary}--`);
+    raw = `${headerLines.join('\r\n')}\r\n\r\n${parts.join('\r\n')}`;
   }
+
   return {
     messageId,
     envelopeFrom: fromParsed.address,

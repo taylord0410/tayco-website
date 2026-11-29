@@ -22,12 +22,15 @@ import {
 } from '../lib/erp';
 import { classifyWebsiteSubmission } from '../lib/inbox-classifier';
 import {
+  formatFromHeader,
   formatReferenceTag,
   getPublicMailChannels,
   isEmailAllowedForChannel,
   resolveMailChannelForMailbox,
   resolvePreferredReplyFromEmail,
 } from '../lib/mail-channels';
+import { resetAdminMailRateLimitForTests } from '../lib/mail-rate-limit';
+import { buildRfc5322Message } from '../lib/stalwart-mailer';
 import {
   processNotifications,
   sendAdminSubmissionReply,
@@ -35,6 +38,7 @@ import {
 } from '../lib/notifications';
 import * as submissionsRoute from '../app/api/admin/submissions/route';
 import * as inboundEmailRoute from '../app/api/admin/inbound-email/route';
+import * as attachmentDownloadRoute from '../app/api/admin/submissions/attachments/[submissionId]/[attachmentId]/route';
 
 function startMockSmtpServer() {
   const captured: Array<{
@@ -1117,6 +1121,348 @@ test('Multi-brand inbound webhook, TaySupply reply identity lock (409/422/200), 
     assert.equal(overrideWire.authPass, 'tayco-pass-test');
     assert.equal(overrideWire.mailFrom, '<info@tayco.llc>');
   } finally {
+    database().close();
+    await smtp.close();
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Ignore Windows temp lock
+    }
+  }
+});
+
+test('Compose Triad (Domain -> All 12 Mailboxes -> Display Name), Cc/Bcc, multipart attachments, star/bulk actions & fail-closed inbound attachment download', async () => {
+  resetAdminMailRateLimitForTests();
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tayco-compose-att-'));
+  const smtp = await startMockSmtpServer();
+  const webhookSecret = randomBytes(24).toString('hex');
+  const prevEnv: Record<string, string | undefined> = {
+    TAYCO_ERP_DB_PATH: process.env.TAYCO_ERP_DB_PATH,
+    TAYCO_AUTH_DB_PATH: process.env.TAYCO_AUTH_DB_PATH,
+    TAYCO_DATA_ENCRYPTION_KEY: process.env.TAYCO_DATA_ENCRYPTION_KEY,
+    TAYCO_SESSION_SECRET: process.env.TAYCO_SESSION_SECRET,
+    TAYCO_PASSWORD_PEPPER: process.env.TAYCO_PASSWORD_PEPPER,
+    TAYCO_APP_URL: process.env.TAYCO_APP_URL,
+    TAYCO_PUBLIC_TENANT_ID: process.env.TAYCO_PUBLIC_TENANT_ID,
+    TAYCO_NOTIFY_EMAIL: process.env.TAYCO_NOTIFY_EMAIL,
+    TAYCO_EMAIL_FROM: process.env.TAYCO_EMAIL_FROM,
+    TAYCO_REPLY_TO_EMAIL: process.env.TAYCO_REPLY_TO_EMAIL,
+    TAYCO_INBOUND_WEBHOOK_SECRET: process.env.TAYCO_INBOUND_WEBHOOK_SECRET,
+    STALWART_SMTP_HOST: process.env.STALWART_SMTP_HOST,
+    STALWART_SMTP_PORT: process.env.STALWART_SMTP_PORT,
+    STALWART_SMTP_TLS: process.env.STALWART_SMTP_TLS,
+    STALWART_SMTP_TLS_MODE: process.env.STALWART_SMTP_TLS_MODE,
+    STALWART_SMTP_USER: process.env.STALWART_SMTP_USER,
+    STALWART_SMTP_PASS: process.env.STALWART_SMTP_PASS,
+    TAYSUPPLY_SMTP_USER: process.env.TAYSUPPLY_SMTP_USER,
+    TAYSUPPLY_SMTP_PASS: process.env.TAYSUPPLY_SMTP_PASS,
+    TAYCO_MAIL_CHANNELS_JSON: process.env.TAYCO_MAIL_CHANNELS_JSON,
+  };
+
+  process.env.TAYCO_ERP_DB_PATH = path.join(dir, 'erp.sqlite');
+  process.env.TAYCO_AUTH_DB_PATH = path.join(dir, 'auth.sqlite');
+  process.env.TAYCO_DATA_ENCRYPTION_KEY = randomBytes(32).toString('hex');
+  process.env.TAYCO_SESSION_SECRET = randomBytes(32).toString('hex');
+  process.env.TAYCO_PASSWORD_PEPPER = randomBytes(16).toString('hex');
+  process.env.TAYCO_APP_URL = 'https://tayco.test';
+  process.env.TAYCO_PUBLIC_TENANT_ID = 'tayco_llc';
+  process.env.TAYCO_NOTIFY_EMAIL = 'randolf@tayco.llc';
+  process.env.TAYCO_EMAIL_FROM = 'info@tayco.llc';
+  process.env.TAYCO_REPLY_TO_EMAIL = 'info@tayco.llc';
+  process.env.TAYCO_INBOUND_WEBHOOK_SECRET = webhookSecret;
+  process.env.STALWART_SMTP_HOST = '127.0.0.1';
+  process.env.STALWART_SMTP_PORT = String(smtp.port);
+  process.env.STALWART_SMTP_TLS = 'none';
+  process.env.STALWART_SMTP_TLS_MODE = 'none';
+  process.env.STALWART_SMTP_USER = 'info@tayco.llc';
+  process.env.STALWART_SMTP_PASS = 'tayco-pass-test';
+  process.env.TAYSUPPLY_SMTP_USER = 'info@taysupply.com';
+  process.env.TAYSUPPLY_SMTP_PASS = 'taysupply-pass-test';
+  delete process.env.TAYCO_MAIL_CHANNELS_JSON;
+
+  try {
+    // 1. Verify all 12 TaySupply mailboxes are active in channel metadata + senderProfiles
+    const tsChannel = getPublicMailChannels().find((ch) => ch.id === 'taysupply');
+    assert.ok(tsChannel);
+    for (const addr of [
+      'info@taysupply.com',
+      'orders@taysupply.com',
+      'quotes@taysupply.com',
+      'sales@taysupply.com',
+      'support@taysupply.com',
+      'vendors@taysupply.com',
+      'estimating@taysupply.com',
+      'billing@taysupply.com',
+      'shipping@taysupply.com',
+      'general@taysupply.com',
+      'randolf@taysupply.com',
+      'postmaster@taysupply.com',
+    ]) {
+      assert.ok(tsChannel.allowedAddresses.includes(addr), `Missing ${addr}`);
+      assert.ok(
+        tsChannel.senderProfiles.some((p) => p.email === addr),
+        `Missing senderProfile for ${addr}`,
+      );
+    }
+
+    // 2. Verify RFC-5322 message builder: UTF-8 display name, Cc header, hidden Bcc envelope, multipart/mixed base64 attachment
+    const rfcBuilt = buildRfc5322Message({
+      from: formatFromHeader('José Orders — TaySupply', 'orders@taysupply.com'),
+      to: 'buyer@contractor.test',
+      cc: ['estimating@taysupply.com'],
+      bcc: ['audit@tayco.llc'],
+      subject: 'Order Dispatch #9021',
+      text: 'Attached is your pallet bill of lading.',
+      attachments: [
+        {
+          filename: 'dispatch-9021.txt',
+          contentType: 'text/plain; charset=utf-8',
+          content: Buffer.from('BOL-9021\n24x TPO Rolls', 'utf8'),
+        },
+      ],
+    });
+    assert.match(rfcBuilt.raw, /From:\s*=\?UTF-8\?B\?.*<orders@taysupply\.com>/i);
+    assert.match(rfcBuilt.raw, /Cc:\s*estimating@taysupply\.com/i);
+    assert.doesNotMatch(rfcBuilt.raw, /Bcc:/i);
+    assert.doesNotMatch(rfcBuilt.raw, /audit@tayco\.llc/i);
+    assert.match(rfcBuilt.raw, /Content-Type:\s*multipart\/mixed;/i);
+    assert.match(rfcBuilt.raw, /Content-Disposition:\s*attachment;\s*filename="dispatch-9021\.txt"/i);
+    assert.ok(rfcBuilt.recipients.includes('buyer@contractor.test'));
+    assert.ok(rfcBuilt.recipients.includes('estimating@taysupply.com'));
+    assert.ok(rfcBuilt.recipients.includes('audit@tayco.llc'));
+
+    const adminPassword = 'Strong-Admin-Password-2026!';
+    await auth.provisionAdmin('admin@tayco.llc', adminPassword);
+    const login = await auth.signIn('admin@tayco.llc', adminPassword);
+    const cookie = `tayco_session=${encodeURIComponent(login.cookie)}`;
+
+    // 3. Multipart compose from "TaySupply Orders" <orders@taysupply.com> with Cc, Bcc & clean .txt attachment
+    const composeFd = new FormData();
+    composeFd.set('mode', 'compose');
+    composeFd.set('fromChannelId', 'taysupply');
+    composeFd.set('fromEmail', 'orders@taysupply.com');
+    composeFd.set('fromName', 'TaySupply Orders');
+    composeFd.set('to', 'purchasing@meridian.test');
+    composeFd.set('cc', 'quotes@taysupply.com');
+    composeFd.set('bcc', 'randolf@taysupply.com');
+    composeFd.set('subject', 'Material Quote & Dispatch Attached');
+    composeFd.set('body', 'Hello, please review the attached line-item fulfillment sheet.');
+    composeFd.append(
+      'attachments',
+      new File(['SKU,Qty\nTPO-60,24\n'], 'taysupply-quote.txt', { type: 'text/plain' }),
+    );
+
+    const composeRes = await submissionsRoute.POST(
+      new Request('https://tayco.test/api/admin/submissions', {
+        method: 'POST',
+        headers: { origin: 'https://tayco.test', cookie },
+        body: composeFd,
+      }) as never,
+    );
+    assert.equal(composeRes.status, 201);
+    const composeJson = await composeRes.json();
+    assert.equal(composeJson.ok, true);
+    assert.equal(composeJson.item.direction, 'outbound');
+    assert.equal(composeJson.item.brandId, 'taysupply');
+    assert.equal(composeJson.item.replies[0].fromEmail, 'orders@taysupply.com');
+    assert.equal(composeJson.item.replies[0].fromName, 'TaySupply Orders');
+    assert.equal(composeJson.item.replies[0].cc, 'quotes@taysupply.com');
+    assert.equal(composeJson.item.replies[0].attachments[0].filename, 'taysupply-quote.txt');
+
+    const composeWire = smtp.captured.at(-1)!;
+    assert.equal(composeWire.authUser, 'info@taysupply.com');
+    assert.equal(composeWire.mailFrom, '<orders@taysupply.com>');
+    assert.ok(composeWire.rcptTo.some((r) => r.includes('purchasing@meridian.test')));
+    assert.ok(composeWire.rcptTo.some((r) => r.includes('quotes@taysupply.com')));
+    assert.ok(composeWire.rcptTo.some((r) => r.includes('randolf@taysupply.com')));
+    assert.doesNotMatch(composeWire.rawData, /Bcc:/i);
+    assert.match(composeWire.rawData, /"TaySupply Orders" <orders@taysupply\.com>/);
+    assert.match(composeWire.rawData, /filename="taysupply-quote\.txt"/i);
+
+    // 4. Fail-closed outbound security checks (blocked ext, double ext, Bidi spoof, domain spoof)
+    const badExtFd = new FormData();
+    badExtFd.set('mode', 'compose');
+    badExtFd.set('fromChannelId', 'taysupply');
+    badExtFd.set('fromEmail', 'orders@taysupply.com');
+    badExtFd.set('to', 'purchasing@meridian.test');
+    badExtFd.set('subject', 'Bad Attachment');
+    badExtFd.set('body', 'Should be blocked');
+    badExtFd.append('attachments', new File(['MZ\x90\x00test'], 'invoice.exe.pdf', { type: 'application/pdf' }));
+    const badExtRes = await submissionsRoute.POST(
+      new Request('https://tayco.test/api/admin/submissions', {
+        method: 'POST',
+        headers: { origin: 'https://tayco.test', cookie },
+        body: badExtFd,
+      }) as never,
+    );
+    assert.equal(badExtRes.status, 422);
+
+    const badSpoofRes = await submissionsRoute.POST(
+      new Request('https://tayco.test/api/admin/submissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', origin: 'https://tayco.test', cookie },
+        body: JSON.stringify({
+          mode: 'compose',
+          fromChannelId: 'taysupply',
+          fromEmail: 'info@tayco.llc',
+          to: 'purchasing@meridian.test',
+          subject: 'Spoof Domain',
+          body: 'Should fail cross-domain validation.',
+        }),
+      }) as never,
+    );
+    assert.equal(badSpoofRes.status, 422);
+
+    const badBidiRes = await submissionsRoute.POST(
+      new Request('https://tayco.test/api/admin/submissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', origin: 'https://tayco.test', cookie },
+        body: JSON.stringify({
+          mode: 'compose',
+          fromChannelId: 'taysupply',
+          fromEmail: 'orders@taysupply.com',
+          to: 'purchasing@meridian.test',
+          subject: 'Safe?\u202Eexe',
+          body: 'Header control check.',
+        }),
+      }) as never,
+    );
+    assert.equal(badBidiRes.status, 422);
+
+    // 5. Star toggle & bulk actions
+    const starRes = await submissionsRoute.PATCH(
+      new Request('https://tayco.test/api/admin/submissions', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', origin: 'https://tayco.test', cookie },
+        body: JSON.stringify({ action: 'toggle_star', id: composeJson.item.id, starred: true }),
+      }) as never,
+    );
+    assert.equal(starRes.status, 200);
+    const starJson = await starRes.json();
+    assert.equal(starJson.item.isStarred, true);
+
+    const bulkRes = await submissionsRoute.PATCH(
+      new Request('https://tayco.test/api/admin/submissions', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', origin: 'https://tayco.test', cookie },
+        body: JSON.stringify({
+          action: 'bulk_action',
+          ids: [composeJson.item.id],
+          bulkAction: 'mark_unread',
+        }),
+      }) as never,
+    );
+    assert.equal(bulkRes.status, 200);
+    assert.equal(getWebsiteSubmissionById({ id: 'a', email: 'admin@tayco.llc', role: 'admin', tenantId: 'tayco_llc', projectIds: [] }, composeJson.item.id)?.status, 'unread');
+
+    // 6. Inbound clean + quarantined attachments & authenticated download endpoint
+    const cleanTextBytes = Buffer.from('TaySupply Spec Sheet — Clean Verification Payload', 'utf8');
+    const cleanInRes = await inboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/inbound-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${webhookSecret}`,
+        },
+        body: JSON.stringify({
+          from: 'Buyer <buyer@clean-vendor.test>',
+          to: 'quotes@taysupply.com',
+          cc: 'orders@taysupply.com',
+          subject: '[INTERNAL TEST] Quote Specs Attached',
+          text: 'Please see attached clean text specification sheet.',
+          messageId: `<clean-att-${randomUUID()}@clean-vendor.test>`,
+          attachments: [
+            {
+              filename: 'spec-sheet.txt',
+              contentType: 'text/plain',
+              contentBase64: cleanTextBytes.toString('base64'),
+            },
+          ],
+        }),
+      }) as never,
+    );
+    assert.equal(cleanInRes.status, 201);
+    const cleanInJson = await cleanInRes.json();
+    const cleanAdminItem = getWebsiteSubmissionById(
+      { id: 'a', email: 'admin@tayco.llc', role: 'admin', tenantId: 'tayco_llc', projectIds: [] },
+      cleanInJson.id,
+    )!;
+    assert.equal(cleanAdminItem.brandId, 'taysupply');
+    assert.equal(cleanAdminItem.cc, 'orders@taysupply.com');
+    assert.equal(cleanAdminItem.attachments?.[0]?.downloadable, true);
+
+    const downloadCleanRes = await attachmentDownloadRoute.GET(
+      new Request(
+        `https://tayco.test/api/admin/submissions/attachments/${cleanAdminItem.id}/${cleanAdminItem.attachments![0].id!}`,
+        { headers: { cookie } },
+      ) as never,
+      {
+        params: Promise.resolve({
+          submissionId: cleanAdminItem.id,
+          attachmentId: cleanAdminItem.attachments![0].id!,
+        }),
+      },
+    );
+    assert.equal(downloadCleanRes.status, 200);
+    assert.equal(downloadCleanRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(downloadCleanRes.headers.get('content-security-policy'), "default-src 'none'; sandbox");
+    const downloadedBuf = Buffer.from(await downloadCleanRes.arrayBuffer());
+    assert.deepEqual(downloadedBuf, cleanTextBytes);
+
+    // Quarantined malicious PDF attachment MUST return 403 on download
+    const evilPdf = Buffer.from('%PDF-1.7\n1 0 obj << /OpenAction 2 0 R /JS (app.alert(1)) /JavaScript >> endobj', 'utf8');
+    const evilInRes = await inboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/inbound-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${webhookSecret}`,
+        },
+        body: JSON.stringify({
+          from: 'Attacker <evil@phish.test>',
+          to: 'orders@taysupply.com',
+          subject: '[INTERNAL TEST] Malicious Attachment',
+          text: 'Open this invoice.',
+          messageId: `<evil-att-${randomUUID()}@phish.test>`,
+          attachments: [
+            {
+              filename: 'evil-invoice.pdf',
+              contentType: 'application/pdf',
+              contentBase64: evilPdf.toString('base64'),
+            },
+          ],
+        }),
+      }) as never,
+    );
+    assert.equal(evilInRes.status, 201);
+    const evilJson = await evilInRes.json();
+    assert.equal(evilJson.threatAssessment.verdict, 'quarantined');
+    const evilItem = getWebsiteSubmissionById(
+      { id: 'a', email: 'admin@tayco.llc', role: 'admin', tenantId: 'tayco_llc', projectIds: [] },
+      evilJson.id,
+    )!;
+    assert.equal(evilItem.attachments?.[0]?.quarantined, true);
+    assert.equal(evilItem.attachments?.[0]?.downloadable, false);
+
+    const downloadEvilRes = await attachmentDownloadRoute.GET(
+      new Request(
+        `https://tayco.test/api/admin/submissions/attachments/${evilItem.id}/${evilItem.attachments![0].id!}`,
+        { headers: { cookie } },
+      ) as never,
+      {
+        params: Promise.resolve({
+          submissionId: evilItem.id,
+          attachmentId: evilItem.attachments![0].id!,
+        }),
+      },
+    );
+    assert.equal(downloadEvilRes.status, 403);
+  } finally {
+    resetAdminMailRateLimitForTests();
     database().close();
     await smtp.close();
     for (const [k, v] of Object.entries(prevEnv)) {
