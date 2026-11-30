@@ -10,6 +10,7 @@ import {
   formatFromHeader,
   formatReferenceTag,
   getMailChannelById,
+  hasSmtpAuthForAddress,
   isEmailAllowedForChannel,
   resolveMailChannelForMailbox,
   resolveSmtpConfigForChannel,
@@ -414,7 +415,7 @@ export async function sendSubmissionAutoAck(input: SubmissionAutoAckInput): Prom
         'X-TAYCO-Reference': shortRef,
         'X-Brand-Channel': channel.id,
       },
-      config: resolveSmtpConfigForChannel(channel),
+      config: resolveSmtpConfigForChannel(channel, fromEmail),
     });
     return {
       ok: true,
@@ -574,7 +575,11 @@ export async function sendAdminSubmissionReply(
 
   const sendFn = input.sendStalwart ?? sendStalwartEmail;
   const hostConfigured = Boolean(process.env.STALWART_SMTP_HOST?.trim());
-  if (!input.sendStalwart && !isStalwartConfigured() && !(hostConfigured && channel.smtpAuthConfigured)) {
+  if (
+    !input.sendStalwart &&
+    !isStalwartConfigured() &&
+    !(hostConfigured && hasSmtpAuthForAddress(channel, fromEmail))
+  ) {
     return { ok: false, brandId: channel.id, fromEmail, fromName, replyTo, error: 'Stalwart SMTP is not configured.' };
   }
 
@@ -618,7 +623,7 @@ export async function sendAdminSubmissionReply(
       html,
       headers,
       ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
-      config: { ...resolveSmtpConfigForChannel(channel), from: fromEmail },
+      config: { ...resolveSmtpConfigForChannel(channel, fromEmail), from: fromEmail },
     });
     return {
       ok: true,
@@ -719,7 +724,11 @@ export async function sendAdminComposeEmail(
 
   const sendFn = input.sendStalwart ?? sendStalwartEmail;
   const hostConfigured = Boolean(process.env.STALWART_SMTP_HOST?.trim());
-  if (!input.sendStalwart && !isStalwartConfigured() && !(hostConfigured && channel.smtpAuthConfigured)) {
+  if (
+    !input.sendStalwart &&
+    !isStalwartConfigured() &&
+    !(hostConfigured && hasSmtpAuthForAddress(channel, fromEmail))
+  ) {
     return { ok: false, brandId: channel.id, fromEmail, fromName, replyTo, toEmails, ccEmails, bccEmails, error: 'Stalwart SMTP is not configured.' };
   }
 
@@ -753,7 +762,7 @@ export async function sendAdminComposeEmail(
         'X-Brand-Channel': channel.id,
       },
       ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
-      config: { ...resolveSmtpConfigForChannel(channel), from: fromEmail },
+      config: { ...resolveSmtpConfigForChannel(channel, fromEmail), from: fromEmail },
     });
     return {
       ok: true,

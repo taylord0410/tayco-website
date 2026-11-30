@@ -38,9 +38,53 @@ export interface PublicMailChannel {
   smtpAuthConfigured: boolean;
 }
 
+export interface AddressSmtpCredential {
+  user: string;
+  pass: string;
+}
+
 export interface MailChannelConfig extends PublicMailChannel {
   smtpUser?: string;
   smtpPass?: string;
+  addressSmtpCredentials?: Record<string, AddressSmtpCredential>;
+}
+
+function parseAddressSmtpJson(raw?: string): Record<string, AddressSmtpCredential> {
+  if (!raw || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, AddressSmtpCredential> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      const email = key.trim().toLowerCase();
+      if (!email || !val || typeof val !== 'object') continue;
+      const rec = val as Record<string, unknown>;
+      const user = typeof rec.user === 'string' ? rec.user.trim() : '';
+      const pass = typeof rec.pass === 'string' ? rec.pass : '';
+      if (user && pass) {
+        out[email] = { user, pass };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function buildTaySupplyAddressSmtpCredentials(): Record<string, AddressSmtpCredential> {
+  const map: Record<string, AddressSmtpCredential> = {};
+  const fromJson = parseAddressSmtpJson(process.env.TAYCO_ADDRESS_SMTP_JSON);
+  for (const [addr, cred] of Object.entries(fromJson)) {
+    if (addr.endsWith('@taysupply.com')) {
+      map[addr] = cred;
+    }
+  }
+  const vendorsUser = process.env.TAYSUPPLY_VENDORS_SMTP_USER?.trim() || 'vendors@taysupply.com';
+  const vendorsPass = process.env.TAYSUPPLY_VENDORS_SMTP_PASS || '';
+  if (vendorsUser && vendorsPass) {
+    map['vendors@taysupply.com'] = { user: vendorsUser, pass: vendorsPass };
+  }
+  return map;
 }
 
 const SIMPLE_EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
@@ -304,6 +348,7 @@ function buildDefaultChannels(): MailChannelConfig[] {
     theme: MAIL_CHANNEL_THEMES.cyan,
     smtpUser: taysupplySmtpUser,
     smtpPass: taysupplySmtpPass,
+    addressSmtpCredentials: buildTaySupplyAddressSmtpCredentials(),
     smtpAuthConfigured: Boolean(taysupplySmtpUser && taysupplySmtpPass),
   };
 
@@ -427,6 +472,7 @@ function parseCustomChannels(
       theme: normalizeTheme(rec.theme, fallbackAccent),
       smtpUser,
       smtpPass,
+      addressSmtpCredentials: existing?.addressSmtpCredentials,
       smtpAuthConfigured: Boolean(smtpUser && smtpPass),
     });
   }
@@ -439,7 +485,12 @@ export function getMailChannels(): MailChannelConfig[] {
 }
 
 export function stripMailChannelSecrets(channel: MailChannelConfig): PublicMailChannel {
-  const { smtpUser: _u, smtpPass: _p, ...pub } = channel;
+  const {
+    smtpUser: _u,
+    smtpPass: _p,
+    addressSmtpCredentials: _addrCreds,
+    ...pub
+  } = channel;
   return {
     ...pub,
     smtpAuthConfigured: Boolean(channel.smtpUser && channel.smtpPass),
@@ -538,14 +589,50 @@ export function resolveSenderProfile(
   return channel.senderProfiles.find((p) => p.email === clean);
 }
 
+function lookupAddressSmtpCredential(
+  channel: MailChannelConfig,
+  fromEmail?: string,
+): AddressSmtpCredential | undefined {
+  const normalized = fromEmail?.trim().toLowerCase();
+  if (!normalized) return undefined;
+  const fromChannel = channel.addressSmtpCredentials?.[normalized];
+  if (fromChannel?.user && fromChannel?.pass) {
+    return fromChannel;
+  }
+  const globalJson = parseAddressSmtpJson(process.env.TAYCO_ADDRESS_SMTP_JSON);
+  const fromEnv = globalJson[normalized];
+  if (fromEnv?.user && fromEnv?.pass) {
+    return fromEnv;
+  }
+  return undefined;
+}
+
+export function hasSmtpAuthForAddress(
+  channel: MailChannelConfig,
+  fromEmail?: string,
+): boolean {
+  if (lookupAddressSmtpCredential(channel, fromEmail)) {
+    return true;
+  }
+  return Boolean(channel.smtpUser && channel.smtpPass);
+}
+
 export function resolveSmtpConfigForChannel(
   channel: MailChannelConfig,
+  fromEmail?: string,
 ): Partial<StalwartConfig> {
   const customEhlo = process.env.STALWART_SMTP_EHLO_DOMAIN?.trim();
+  const normalizedFrom = fromEmail?.trim().toLowerCase();
   const base: Partial<StalwartConfig> = {
-    from: channel.fromEmail,
+    from: normalizedFrom || channel.fromEmail,
     ehloDomain: customEhlo || channel.domain,
   };
+  const addressCred = lookupAddressSmtpCredential(channel, normalizedFrom);
+  if (addressCred) {
+    base.user = addressCred.user;
+    base.pass = addressCred.pass;
+    return base;
+  }
   if (channel.smtpUser && channel.smtpPass) {
     base.user = channel.smtpUser;
     base.pass = channel.smtpPass;

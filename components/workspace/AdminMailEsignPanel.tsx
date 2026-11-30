@@ -19,6 +19,76 @@ export interface MailerStatus {
   from: string;
 }
 
+export interface DepartmentCredentialItem {
+  id: string;
+  loginEmail: string | null;
+  label: string;
+  description: string;
+  createdAt: string | null;
+  expiresAt: string | null;
+}
+
+export interface DepartmentAliasItem {
+  localPart: string;
+  email: string;
+  description: string;
+  enable: boolean;
+}
+
+export interface DepartmentMailboxItem {
+  accountId: string;
+  email: string;
+  localPart: string;
+  domain: string;
+  displayName: string;
+  aliases: DepartmentAliasItem[];
+  credentials: DepartmentCredentialItem[];
+  sieveActive: boolean;
+  sieveScriptName: string | null;
+  sieveOversightTarget: string | null;
+  totalEmails: number;
+  inboxEmails: number;
+}
+
+export interface HubAliasItem {
+  localPart: string;
+  email: string;
+  description: string;
+  enable: boolean;
+  promotable: boolean;
+}
+
+export interface HubMailboxItem {
+  accountId: string;
+  email: string;
+  domain: string;
+  displayName: string;
+  aliases: HubAliasItem[];
+}
+
+export interface DepartmentDirectoryState {
+  loaded: boolean;
+  configured: boolean;
+  mailHost: string;
+  imapPort: number;
+  smtpPort: number;
+  departments: DepartmentMailboxItem[];
+  hubAccounts: HubMailboxItem[];
+}
+
+export interface IssuedCredentialReveal {
+  departmentEmail: string;
+  loginEmail: string;
+  displayName: string;
+  credentialId: string;
+  appPassword: string;
+  imapHost: string;
+  imapPort: number;
+  smtpHost: string;
+  smtpPort: number;
+  security: string;
+}
+
 export interface EsignVerification {
   valid: boolean;
   status?: string;
@@ -124,6 +194,46 @@ const COPY = {
     resetRequestedNotice: 'If the account is active and Stalwart is configured, a reset OTP was dispatched.',
     resetCompletedNotice: 'Password updated successfully. All sessions revoked.',
     devOtpPrefix: 'Delivery preview OTP:',
+    deptTitle: 'Department Mailboxes & Individual Access',
+    deptSubtitle:
+      'Issue individual Gmail, Apple Mail, and Outlook credentials locked to one department mailbox while keeping automatic Sieve oversight copies in info@taysupply.com.',
+    deptRefresh: 'Sync directory',
+    deptUnconfigured:
+      'Department directory management requires STALWART_JMAP_ADMIN_URL and STALWART_ADMIN_SECRET on the server.',
+    deptEmpty: 'No isolated department mailboxes provisioned yet.',
+    deptOversightOn: 'Oversight copy ->',
+    deptOversightOff: 'No oversight copy active',
+    deptMessagesLabel: 'Messages (Inbox / Total)',
+    deptAliasesLabel: 'Isolated login addresses',
+    deptNoCreds: 'No individual App Passwords issued yet.',
+    deptIssueTitle: 'Issue individual employee access',
+    deptSelectDept: 'Department mailbox',
+    deptLoginLocalLabel: 'Employee email username (before @)',
+    deptLoginLocalPlaceholder: 'e.g. vendor-3',
+    deptDisplayLabel: 'Employee / role name',
+    deptDisplayPlaceholder: 'e.g. Vendor Specialist 3',
+    deptIssueBtn: 'Generate App Password',
+    deptIssuing: 'Issuing access…',
+    deptIssuedTitle: 'New One-Time App Password Generated',
+    deptIssuedWarning:
+      'Shown once for security. Copy and deliver it directly to the employee now.',
+    deptCopyPassword: 'Copy password',
+    deptCopySetup: 'Copy IMAP/SMTP setup guide',
+    deptCopied: 'Copied to clipboard.',
+    deptDismiss: 'Hide secret',
+    deptRevokeBtn: 'Revoke',
+    deptConfirmRevokeBtn: 'Confirm revoke',
+    deptCancelRevokeBtn: 'Cancel',
+    deptRevokedNotice: 'Department access revoked and login alias cleaned up.',
+    deptHubTitle: 'Shared Hub Aliases Ready to Isolate',
+    deptHubSubtitle:
+      'Promote a shared alias into its own isolated department inbox with historical email copy and automatic Sieve oversight in info@taysupply.com.',
+    deptPromoteLabel: 'Department display name (optional)',
+    deptPromoteBtn: 'Isolate department',
+    deptPromoting: 'Isolating…',
+    deptPromotedNotice: 'Alias promoted to isolated department mailbox with oversight active.',
+    deptReservedTag: 'Reserved',
+    deptConnSummary: 'Direct Mail Client Settings',
   },
   es: {
     eyebrow: 'Infraestructura Soberana · Correo y Firma',
@@ -202,6 +312,46 @@ const COPY = {
     resetRequestedNotice: 'Si la cuenta está activa y Stalwart configurado, se envió un OTP de recuperación.',
     resetCompletedNotice: 'Contraseña actualizada correctamente. Sesiones revocadas.',
     devOtpPrefix: 'OTP de vista previa:',
+    deptTitle: 'Buzones por Departamento y Accesos Individuales',
+    deptSubtitle:
+      'Emite credenciales individuales para Gmail, Apple Mail u Outlook aisladas a un solo departamento, manteniendo copias automáticas de supervisión en info@taysupply.com.',
+    deptRefresh: 'Sincronizar directorio',
+    deptUnconfigured:
+      'La gestión del directorio por departamento requiere STALWART_JMAP_ADMIN_URL y STALWART_ADMIN_SECRET en el servidor.',
+    deptEmpty: 'Todavía no hay buzones departamentales aislados.',
+    deptOversightOn: 'Copia de supervisión ->',
+    deptOversightOff: 'Sin copia de supervisión activa',
+    deptMessagesLabel: 'Correos (Inbox / Total)',
+    deptAliasesLabel: 'Direcciones de acceso aisladas',
+    deptNoCreds: 'No hay contraseñas de aplicación individuales emitidas todavía.',
+    deptIssueTitle: 'Emitir acceso individual para empleado',
+    deptSelectDept: 'Buzón de departamento',
+    deptLoginLocalLabel: 'Usuario de correo (antes del @)',
+    deptLoginLocalPlaceholder: 'ej. vendor-3',
+    deptDisplayLabel: 'Nombre del empleado o rol',
+    deptDisplayPlaceholder: 'ej. Empleado 3 Vendor',
+    deptIssueBtn: 'Generar contraseña de app',
+    deptIssuing: 'Emitiendo acceso…',
+    deptIssuedTitle: 'Nueva contraseña de aplicación generada',
+    deptIssuedWarning:
+      'Se muestra una sola vez por seguridad. Cópiala y entrégasela al empleado ahora.',
+    deptCopyPassword: 'Copiar contraseña',
+    deptCopySetup: 'Copiar guía IMAP/SMTP',
+    deptCopied: 'Copiado al portapapeles.',
+    deptDismiss: 'Ocultar secreto',
+    deptRevokeBtn: 'Revocar',
+    deptConfirmRevokeBtn: 'Confirmar revocación',
+    deptCancelRevokeBtn: 'Cancelar',
+    deptRevokedNotice: 'Acceso revocado y alias de acceso limpiado.',
+    deptHubTitle: 'Alias compartidos listos para aislar',
+    deptHubSubtitle:
+      'Convierte un alias compartido en su propio buzón departamental independiente conservando el historial y copia automática en info@taysupply.com.',
+    deptPromoteLabel: 'Nombre visible del departamento (opcional)',
+    deptPromoteBtn: 'Aislar departamento',
+    deptPromoting: 'Aislando…',
+    deptPromotedNotice: 'Alias convertido en buzón departamental aislado con supervisión activa.',
+    deptReservedTag: 'Reservado',
+    deptConnSummary: 'Configuración para cliente de correo',
   },
 };
 
@@ -318,6 +468,24 @@ export function AdminMailEsignPanel({
   const [resetPassword, setResetPassword] = useState<string>('');
   const [devOtpPreview, setDevOtpPreview] = useState<string>('');
 
+  // Department mailboxes & AppPassword directory state
+  const [deptDirectory, setDeptDirectory] = useState<DepartmentDirectoryState>({
+    loaded: false,
+    configured: false,
+    mailHost: 'mail.tayco.llc',
+    imapPort: 993,
+    smtpPort: 465,
+    departments: [],
+    hubAccounts: [],
+  });
+  const [deptLoading, setDeptLoading] = useState<boolean>(false);
+  const [deptSelectedEmail, setDeptSelectedEmail] = useState<string>('');
+  const [deptLoginLocal, setDeptLoginLocal] = useState<string>('');
+  const [deptDisplayName, setDeptDisplayName] = useState<string>('');
+  const [issuedSecret, setIssuedSecret] = useState<IssuedCredentialReveal | null>(null);
+  const [confirmRevokeKey, setConfirmRevokeKey] = useState<string | null>(null);
+  const [promoteNames, setPromoteNames] = useState<Record<string, string>>({});
+
   // Create envelope form state
   const [docType, setDocType] = useState<EsignDocType>('proposal');
   const [title, setTitle] = useState<string>('');
@@ -415,11 +583,161 @@ export function AdminMailEsignPanel({
     [t.loadFailed],
   );
 
+  const loadDirectory = useCallback(async (signal?: AbortSignal) => {
+    setDeptLoading(true);
+    try {
+      const response = await fetch('/api/admin/mail-departments', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal,
+      });
+      const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!response.ok) {
+        return;
+      }
+      const departments = Array.isArray(data.departments)
+        ? (data.departments as DepartmentMailboxItem[])
+        : [];
+      const hubAccounts = Array.isArray(data.hubAccounts)
+        ? (data.hubAccounts as HubMailboxItem[])
+        : [];
+      setDeptDirectory({
+        loaded: true,
+        configured: Boolean(data.configured),
+        mailHost: asString(data.mailHost, 'mail.tayco.llc'),
+        imapPort: typeof data.imapPort === 'number' ? data.imapPort : 993,
+        smtpPort: typeof data.smtpPort === 'number' ? data.smtpPort : 465,
+        departments,
+        hubAccounts,
+      });
+      setDeptSelectedEmail((prev) =>
+        prev && departments.some((d) => d.email === prev)
+          ? prev
+          : (departments[0]?.email ?? ''),
+      );
+    } catch {
+      // Non-blocking: vault still renders even if JMAP directory endpoint is unavailable
+    } finally {
+      if (!signal?.aborted) setDeptLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     void loadVault(controller.signal);
+    void loadDirectory(controller.signal);
     return () => controller.abort();
-  }, [loadVault]);
+  }, [loadVault, loadDirectory]);
+
+  async function postDepartmentAction(payload: Record<string, unknown>) {
+    const response = await fetch('/api/admin/mail-departments', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!response.ok) {
+      throw new Error(typeof data.error === 'string' ? data.error : t.loadFailed);
+    }
+    return data;
+  }
+
+  async function handleCopyText(text: string) {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setNotice(t.deptCopied);
+      }
+    } catch {
+      // Ignore clipboard permission denials cleanly
+    }
+  }
+
+  async function handleIssueDeptAccess(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!deptSelectedEmail) return;
+    setBusyAction('dept-issue');
+    setError('');
+    setNotice('');
+    try {
+      const data = await postDepartmentAction({
+        action: 'issue_access',
+        departmentEmail: deptSelectedEmail,
+        loginLocalPart: deptLoginLocal.trim().toLowerCase(),
+        displayName: deptDisplayName.trim(),
+      });
+      setIssuedSecret({
+        departmentEmail: asString(data.departmentEmail, deptSelectedEmail),
+        loginEmail: asString(data.loginEmail),
+        displayName: asString(data.displayName),
+        credentialId: asString(data.credentialId),
+        appPassword: asString(data.appPassword),
+        imapHost: asString(data.imapHost, deptDirectory.mailHost),
+        imapPort: typeof data.imapPort === 'number' ? data.imapPort : deptDirectory.imapPort,
+        smtpHost: asString(data.smtpHost, deptDirectory.mailHost),
+        smtpPort: typeof data.smtpPort === 'number' ? data.smtpPort : deptDirectory.smtpPort,
+        security: asString(data.security, 'SSL/TLS'),
+      });
+      setDeptLoginLocal('');
+      setDeptDisplayName('');
+      await loadDirectory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.loadFailed);
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleRevokeDeptAccess(departmentEmail: string, credentialId: string) {
+    setBusyAction(`dept-revoke-${credentialId}`);
+    setError('');
+    setNotice('');
+    try {
+      await postDepartmentAction({
+        action: 'revoke_access',
+        departmentEmail,
+        credentialId,
+        removeLoginAlias: true,
+      });
+      setConfirmRevokeKey(null);
+      if (issuedSecret?.credentialId === credentialId) {
+        setIssuedSecret(null);
+      }
+      setNotice(t.deptRevokedNotice);
+      await loadDirectory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.loadFailed);
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handlePromoteAlias(aliasEmail: string) {
+    setBusyAction(`dept-promote-${aliasEmail}`);
+    setError('');
+    setNotice('');
+    try {
+      const customName = (promoteNames[aliasEmail] ?? '').trim();
+      await postDepartmentAction({
+        action: 'promote_alias',
+        aliasEmail,
+        ...(customName ? { displayName: customName } : {}),
+      });
+      setNotice(`${t.deptPromotedNotice} (${aliasEmail})`);
+      setPromoteNames((prev) => {
+        const next = { ...prev };
+        delete next[aliasEmail];
+        return next;
+      });
+      await loadDirectory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.loadFailed);
+    } finally {
+      setBusyAction(null);
+    }
+  }
 
   function getCanvasCoords(event: ReactPointerEvent<HTMLCanvasElement>) {
     const canvas = canvasRef.current;
@@ -891,6 +1209,340 @@ export function AdminMailEsignPanel({
           </form>
         </article>
       </div>
+
+      {/* Department Mailboxes & Isolated App Access */}
+      <section
+        aria-label={t.deptTitle}
+        className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-3xl">
+            <h3 className="text-xl font-bold text-[#173252]">{t.deptTitle}</h3>
+            <p className="mt-1 text-sm text-slate-600">{t.deptSubtitle}</p>
+          </div>
+          <button
+            type="button"
+            disabled={deptLoading || busyAction !== null}
+            onClick={() => void loadDirectory()}
+            className={secondaryBtnClass}
+          >
+            {deptLoading ? t.refreshing : t.deptRefresh}
+          </button>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+          <span className="font-semibold text-[#173252]">{t.deptConnSummary}:</span>
+          <span className="font-mono">
+            IMAP {deptDirectory.mailHost}:{deptDirectory.imapPort} (SSL/TLS) · SMTP{' '}
+            {deptDirectory.mailHost}:{deptDirectory.smtpPort} (SSL/TLS)
+          </span>
+        </div>
+
+        {deptDirectory.loaded && !deptDirectory.configured ? (
+          <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+            {t.deptUnconfigured}
+          </p>
+        ) : (
+          <div className="mt-5 space-y-6">
+            {issuedSecret && (
+              <div
+                role="status"
+                className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="font-bold text-[#173252]">{t.deptIssuedTitle}</p>
+                    <p className="mt-0.5 text-xs text-amber-900">{t.deptIssuedWarning}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIssuedSecret(null)}
+                    className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-xs font-semibold text-[#173252] hover:bg-amber-100"
+                  >
+                    {t.deptDismiss}
+                  </button>
+                </div>
+                <dl className="mt-3 grid gap-2 rounded-lg border border-amber-200 bg-white p-3 font-mono text-xs text-[#173252] sm:grid-cols-2">
+                  <div>
+                    <dt className="text-[11px] uppercase text-slate-500">Login Email</dt>
+                    <dd className="break-all font-semibold">{issuedSecret.loginEmail}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] uppercase text-slate-500">Department / From</dt>
+                    <dd className="break-all font-semibold">{issuedSecret.departmentEmail}</dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-[11px] uppercase text-slate-500">
+                      App Password (ID: {issuedSecret.credentialId})
+                    </dt>
+                    <dd className="mt-0.5 select-all break-all rounded bg-slate-100 px-2 py-1.5 text-sm font-bold text-[#173252]">
+                      {issuedSecret.appPassword}
+                    </dd>
+                  </div>
+                </dl>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyText(issuedSecret.appPassword)}
+                    className={primaryBtnClass}
+                  >
+                    {t.deptCopyPassword}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopyText(
+                        [
+                          `TaySupply Department Access (${issuedSecret.displayName})`,
+                          `Email / Username: ${issuedSecret.loginEmail}`,
+                          `Reply / Department Mailbox: ${issuedSecret.departmentEmail}`,
+                          `App Password: ${issuedSecret.appPassword}`,
+                          `Incoming IMAP: ${issuedSecret.imapHost} Port ${issuedSecret.imapPort} (${issuedSecret.security})`,
+                          `Outgoing SMTP: ${issuedSecret.smtpHost} Port ${issuedSecret.smtpPort} (${issuedSecret.security})`,
+                        ].join('\n'),
+                      )
+                    }
+                    className={secondaryBtnClass}
+                  >
+                    {t.deptCopySetup}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid gap-6 lg:grid-cols-2">
+              <div className="space-y-4">
+                {deptDirectory.departments.length === 0 ? (
+                  <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+                    {t.deptEmpty}
+                  </p>
+                ) : (
+                  deptDirectory.departments.map((dept) => (
+                    <article
+                      key={dept.accountId}
+                      className="min-w-0 rounded-xl border border-slate-200 bg-slate-50/60 p-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h4 className="break-all text-base font-bold text-[#173252]">
+                            {dept.email}
+                          </h4>
+                          <p className="text-xs text-slate-600">{dept.displayName}</p>
+                        </div>
+                        <span
+                          className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
+                            dept.sieveActive && dept.sieveOversightTarget
+                              ? 'border border-emerald-200 bg-emerald-50 text-emerald-900'
+                              : 'border border-amber-200 bg-amber-50 text-amber-900'
+                          }`}
+                        >
+                          {dept.sieveActive && dept.sieveOversightTarget
+                            ? `${t.deptOversightOn} ${dept.sieveOversightTarget}`
+                            : t.deptOversightOff}
+                        </span>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-4 text-xs text-slate-600">
+                        <span>
+                          <strong className="text-[#173252]">{t.deptMessagesLabel}:</strong>{' '}
+                          {dept.inboxEmails} / {dept.totalEmails}
+                        </span>
+                        {dept.aliases.length > 0 && (
+                          <span className="break-all">
+                            <strong className="text-[#173252]">{t.deptAliasesLabel}:</strong>{' '}
+                            {dept.aliases.map((a) => a.email).join(', ')}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-3 space-y-2">
+                        {dept.credentials.length === 0 ? (
+                          <p className="rounded-lg border border-dashed border-slate-300 bg-white px-3 py-2 text-xs text-slate-500">
+                            {t.deptNoCreds}
+                          </p>
+                        ) : (
+                          dept.credentials.map((cred) => {
+                            const confirmKey = `${dept.accountId}:${cred.id}`;
+                            const confirming = confirmRevokeKey === confirmKey;
+                            return (
+                              <div
+                                key={cred.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <p className="break-all font-mono font-semibold text-[#173252]">
+                                    {cred.loginEmail || dept.email}
+                                  </p>
+                                  <p className="text-slate-600">
+                                    {cred.label} · ID <span className="font-mono">{cred.id}</span> ·{' '}
+                                    {formatTimestamp(cred.createdAt, lang)}
+                                  </p>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {confirming ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={busyAction !== null}
+                                        onClick={() =>
+                                          void handleRevokeDeptAccess(dept.email, cred.id)
+                                        }
+                                        className="min-h-9 rounded-lg bg-rose-700 px-3 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
+                                      >
+                                        {t.deptConfirmRevokeBtn}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busyAction !== null}
+                                        onClick={() => setConfirmRevokeKey(null)}
+                                        className="min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-[#173252]"
+                                      >
+                                        {t.deptCancelRevokeBtn}
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={busyAction !== null}
+                                      onClick={() => setConfirmRevokeKey(confirmKey)}
+                                      className="min-h-9 rounded-lg border border-rose-300 bg-white px-3 text-xs font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-50"
+                                    >
+                                      {t.deptRevokeBtn}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </article>
+                  ))
+                )}
+              </div>
+
+              <div className="space-y-4">
+                <form
+                  onSubmit={(e) => void handleIssueDeptAccess(e)}
+                  className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4"
+                >
+                  <h4 className="text-base font-semibold text-[#173252]">{t.deptIssueTitle}</h4>
+                  <label className="block text-sm font-medium text-[#173252]">
+                    {t.deptSelectDept}
+                    <select
+                      required
+                      value={deptSelectedEmail}
+                      onChange={(e) => setDeptSelectedEmail(e.target.value)}
+                      className={fieldClass}
+                    >
+                      {deptDirectory.departments.map((d) => (
+                        <option key={d.accountId} value={d.email}>
+                          {d.email}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block text-sm font-medium text-[#173252]">
+                    {t.deptLoginLocalLabel}
+                    <input
+                      type="text"
+                      required
+                      pattern="[a-z0-9]([a-z0-9._-]{0,61}[a-z0-9])?"
+                      value={deptLoginLocal}
+                      onChange={(e) => setDeptLoginLocal(e.target.value.toLowerCase())}
+                      placeholder={t.deptLoginLocalPlaceholder}
+                      className={fieldClass}
+                    />
+                  </label>
+                  <label className="block text-sm font-medium text-[#173252]">
+                    {t.deptDisplayLabel}
+                    <input
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={deptDisplayName}
+                      onChange={(e) => setDeptDisplayName(e.target.value)}
+                      placeholder={t.deptDisplayPlaceholder}
+                      className={fieldClass}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={busyAction !== null || deptDirectory.departments.length === 0}
+                    className={primaryBtnClass}
+                  >
+                    {busyAction === 'dept-issue' ? t.deptIssuing : t.deptIssueBtn}
+                  </button>
+                </form>
+
+                {deptDirectory.hubAccounts.length > 0 && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                    <h4 className="text-base font-semibold text-[#173252]">{t.deptHubTitle}</h4>
+                    <p className="mt-1 text-xs text-slate-600">{t.deptHubSubtitle}</p>
+                    <div className="mt-3 space-y-2.5">
+                      {deptDirectory.hubAccounts.map((hub) => (
+                        <div key={hub.accountId} className="space-y-2">
+                          <p className="font-mono text-xs font-semibold text-[#173252]">
+                            {hub.email}
+                          </p>
+                          <div className="grid gap-2">
+                            {hub.aliases.map((al) => (
+                              <div
+                                key={al.email}
+                                className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between"
+                              >
+                                <div className="min-w-0">
+                                  <p className="break-all font-mono text-xs font-semibold text-[#173252]">
+                                    {al.email}
+                                  </p>
+                                  {al.description && (
+                                    <p className="text-xs text-slate-600">{al.description}</p>
+                                  )}
+                                </div>
+                                {al.promotable ? (
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <input
+                                      type="text"
+                                      aria-label={`${t.deptPromoteLabel} (${al.email})`}
+                                      value={promoteNames[al.email] ?? ''}
+                                      onChange={(e) =>
+                                        setPromoteNames((prev) => ({
+                                          ...prev,
+                                          [al.email]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder={t.deptPromoteLabel}
+                                      className="min-h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-[#173252] outline-none focus:border-[#c9a84c]"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={busyAction !== null}
+                                      onClick={() => void handlePromoteAlias(al.email)}
+                                      className="min-h-9 rounded-lg border border-[#173252] bg-[#173252] px-3 text-xs font-semibold text-white hover:bg-[#234770] disabled:opacity-50"
+                                    >
+                                      {busyAction === `dept-promote-${al.email}`
+                                        ? t.deptPromoting
+                                        : t.deptPromoteBtn}
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <span className="inline-flex rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                                    {t.deptReservedTag}
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Sovereign E-Sign & DocuSeal Vault */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
