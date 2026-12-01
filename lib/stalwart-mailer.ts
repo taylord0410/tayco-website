@@ -56,6 +56,7 @@ export interface StalwartSendResult {
   response: string;
   recipients: string[];
   tlsUpgraded: boolean;
+  raw?: string;
 }
 
 export interface MailerStatus {
@@ -703,6 +704,7 @@ export async function sendStalwartEmail(input: StalwartSendInput): Promise<Stalw
       response: dataResp.text,
       recipients: built.recipients,
       tlsUpgraded,
+      raw: built.raw,
     };
   };
 

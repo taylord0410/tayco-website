@@ -1,6 +1,7 @@
 import { database, ErpError, type WebsiteSubmissionItem } from './erp';
 import type { Actor } from './auth';
 import { isStalwartConfigured, sendStalwartEmail, type Rfc5322Attachment } from './stalwart-mailer';
+import { appendSentEmailToStalwart, isStalwartDirectoryConfigured } from './stalwart-directory';
 import {
   classifyWebsiteSubmission,
   type ClassifySubmissionInput,
@@ -453,6 +454,7 @@ export interface AdminSubmissionReplyInput {
   references?: string | null;
   attachments?: Rfc5322Attachment[];
   sendStalwart?: typeof sendStalwartEmail;
+  appendSentToStalwart?: typeof appendSentEmailToStalwart;
 }
 
 export interface AdminSubmissionReplyResult {
@@ -479,6 +481,7 @@ export interface AdminComposeEmailInput {
   bodyText: string;
   attachments?: Rfc5322Attachment[];
   sendStalwart?: typeof sendStalwartEmail;
+  appendSentToStalwart?: typeof appendSentEmailToStalwart;
 }
 
 export interface AdminComposeEmailResult {
@@ -625,6 +628,25 @@ export async function sendAdminSubmissionReply(
       ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
       config: { ...resolveSmtpConfigForChannel(channel, fromEmail), from: fromEmail },
     });
+    const appendSentFn = input.appendSentToStalwart ?? appendSentEmailToStalwart;
+    if (
+      result.raw &&
+      (input.appendSentToStalwart || (!input.sendStalwart && isStalwartDirectoryConfigured()))
+    ) {
+      try {
+        await appendSentFn({
+          rawRfc5322: result.raw,
+          fromEmail,
+          channelHubEmail: channel.fromEmail,
+        });
+      } catch (appendErr) {
+        console.warn('TAYCO portal -> Stalwart Sent Items append failed', {
+          brandId: channel.id,
+          fromEmail,
+          error: appendErr instanceof Error ? appendErr.message : 'unknown',
+        });
+      }
+    }
     return {
       ok: true,
       brandId: channel.id,
@@ -764,6 +786,25 @@ export async function sendAdminComposeEmail(
       ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
       config: { ...resolveSmtpConfigForChannel(channel, fromEmail), from: fromEmail },
     });
+    const appendSentFn = input.appendSentToStalwart ?? appendSentEmailToStalwart;
+    if (
+      result.raw &&
+      (input.appendSentToStalwart || (!input.sendStalwart && isStalwartDirectoryConfigured()))
+    ) {
+      try {
+        await appendSentFn({
+          rawRfc5322: result.raw,
+          fromEmail,
+          channelHubEmail: channel.fromEmail,
+        });
+      } catch (appendErr) {
+        console.warn('TAYCO portal compose -> Stalwart Sent Items append failed', {
+          brandId: channel.id,
+          fromEmail,
+          error: appendErr instanceof Error ? appendErr.message : 'unknown',
+        });
+      }
+    }
     return {
       ok: true,
       brandId: channel.id,

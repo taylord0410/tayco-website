@@ -38,7 +38,9 @@ import {
 } from '../lib/notifications';
 import * as submissionsRoute from '../app/api/admin/submissions/route';
 import * as inboundEmailRoute from '../app/api/admin/inbound-email/route';
+import * as outboundEmailRoute from '../app/api/admin/outbound-email/route';
 import * as attachmentDownloadRoute from '../app/api/admin/submissions/attachments/[submissionId]/[attachmentId]/route';
+import { computeInboxFolderCounts, matchesInboxFolder } from '../components/workspace/inbox-helpers';
 
 function startMockSmtpServer() {
   const captured: Array<{
@@ -1462,6 +1464,253 @@ test('Compose Triad (Domain -> All 12 Mailboxes -> Display Name), Cc/Bcc, multip
       },
     );
     assert.equal(downloadEvilRes.status, 403);
+  } finally {
+    resetAdminMailRateLimitForTests();
+    database().close();
+    await smtp.close();
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Ignore Windows temp lock
+    }
+  }
+});
+
+test('POST /api/admin/outbound-email syncs Sent Items across channels, deduplicates normalized Message-IDs, threads replies, and separates Inbox vs Sent folders', async () => {
+  resetAdminMailRateLimitForTests();
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tayco-outbound-sync-'));
+  const smtp = await startMockSmtpServer();
+  const webhookSecret = randomBytes(24).toString('hex');
+  const prevEnv: Record<string, string | undefined> = {
+    TAYCO_ERP_DB_PATH: process.env.TAYCO_ERP_DB_PATH,
+    TAYCO_AUTH_DB_PATH: process.env.TAYCO_AUTH_DB_PATH,
+    TAYCO_DATA_ENCRYPTION_KEY: process.env.TAYCO_DATA_ENCRYPTION_KEY,
+    TAYCO_SESSION_SECRET: process.env.TAYCO_SESSION_SECRET,
+    TAYCO_PASSWORD_PEPPER: process.env.TAYCO_PASSWORD_PEPPER,
+    TAYCO_APP_URL: process.env.TAYCO_APP_URL,
+    TAYCO_PUBLIC_TENANT_ID: process.env.TAYCO_PUBLIC_TENANT_ID,
+    TAYCO_NOTIFY_EMAIL: process.env.TAYCO_NOTIFY_EMAIL,
+    TAYCO_EMAIL_FROM: process.env.TAYCO_EMAIL_FROM,
+    TAYCO_REPLY_TO_EMAIL: process.env.TAYCO_REPLY_TO_EMAIL,
+    TAYCO_INBOUND_WEBHOOK_SECRET: process.env.TAYCO_INBOUND_WEBHOOK_SECRET,
+    STALWART_SMTP_HOST: process.env.STALWART_SMTP_HOST,
+    STALWART_SMTP_PORT: process.env.STALWART_SMTP_PORT,
+    STALWART_SMTP_TLS: process.env.STALWART_SMTP_TLS,
+    STALWART_SMTP_TLS_MODE: process.env.STALWART_SMTP_TLS_MODE,
+    STALWART_SMTP_USER: process.env.STALWART_SMTP_USER,
+    STALWART_SMTP_PASS: process.env.STALWART_SMTP_PASS,
+    TAYSUPPLY_SMTP_USER: process.env.TAYSUPPLY_SMTP_USER,
+    TAYSUPPLY_SMTP_PASS: process.env.TAYSUPPLY_SMTP_PASS,
+  };
+
+  process.env.TAYCO_ERP_DB_PATH = path.join(dir, 'erp.sqlite');
+  process.env.TAYCO_AUTH_DB_PATH = path.join(dir, 'auth.sqlite');
+  process.env.TAYCO_DATA_ENCRYPTION_KEY = randomBytes(32).toString('hex');
+  process.env.TAYCO_SESSION_SECRET = randomBytes(32).toString('hex');
+  process.env.TAYCO_PASSWORD_PEPPER = randomBytes(16).toString('hex');
+  process.env.TAYCO_APP_URL = 'https://tayco.test';
+  process.env.TAYCO_PUBLIC_TENANT_ID = 'tayco_llc';
+  process.env.TAYCO_NOTIFY_EMAIL = 'randolf@tayco.llc';
+  process.env.TAYCO_EMAIL_FROM = 'info@tayco.llc';
+  process.env.TAYCO_REPLY_TO_EMAIL = 'info@tayco.llc';
+  process.env.TAYCO_INBOUND_WEBHOOK_SECRET = webhookSecret;
+  process.env.STALWART_SMTP_HOST = '127.0.0.1';
+  process.env.STALWART_SMTP_PORT = String(smtp.port);
+  process.env.STALWART_SMTP_TLS = 'none';
+  process.env.STALWART_SMTP_TLS_MODE = 'none';
+  process.env.STALWART_SMTP_USER = 'info@tayco.llc';
+  process.env.STALWART_SMTP_PASS = 'tayco-pass-test';
+  process.env.TAYSUPPLY_SMTP_USER = 'info@taysupply.com';
+  process.env.TAYSUPPLY_SMTP_PASS = 'taysupply-pass-test';
+
+  try {
+    const adminPassword = 'Strong-Admin-Password-2026!';
+    await auth.provisionAdmin('admin@tayco.llc', adminPassword);
+    const adminActor: Actor = {
+      id: 'admin-sync',
+      email: 'admin@tayco.llc',
+      role: 'admin',
+      tenantId: 'tayco_llc',
+      projectIds: [],
+    };
+    const login = await auth.signIn('admin@tayco.llc', adminPassword);
+    const cookie = `tayco_session=${encodeURIComponent(login.cookie)}`;
+
+    // 1. Reject bad auth (401) and incomplete payload (422)
+    const unauthRes = await outboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/outbound-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer wrong-secret' },
+        body: JSON.stringify({ from: 'vendors@taysupply.com', to: 'a@b.test', text: 'hi' }),
+      }),
+    );
+    assert.equal(unauthRes.status, 401);
+
+    const incompleteRes = await outboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/outbound-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${webhookSecret}` },
+        body: JSON.stringify({ from: 'vendors@taysupply.com', subject: 'Missing To/Text' }),
+      }),
+    );
+    assert.equal(incompleteRes.status, 422);
+
+    // 2. Sync standalone vendor-2@taysupply.com outbound email -> 201 outbound read, 0 admin notify emails
+    const vendorSyncRes = await outboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/outbound-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${webhookSecret}` },
+        body: JSON.stringify({
+          brandId: 'taysupply',
+          from: 'vendor-2@taysupply.com',
+          fromName: 'Vendor 2 Purchasing',
+          to: 'Acme Fasteners <supplier@acme.test>',
+          subject: 'PO #7741 — TPO Fasteners Quote',
+          text: 'Please quote 60 pallets delivered to Chicago.',
+          messageId: '<vendor-sent-1@taysupply.com>',
+          sentAt: '2026-12-01T18:00:00Z',
+        }),
+      }),
+    );
+    assert.equal(vendorSyncRes.status, 201);
+    const vendorSyncJson = await vendorSyncRes.json();
+    assert.equal(vendorSyncJson.ok, true);
+    assert.equal(vendorSyncJson.deduplicated, false);
+    assert.equal(vendorSyncJson.brandId, 'taysupply');
+    assert.equal(vendorSyncJson.direction, 'outbound');
+    assert.equal(vendorSyncJson.item.direction, 'outbound');
+    assert.equal(vendorSyncJson.item.status, 'read');
+    assert.equal(vendorSyncJson.item.senderEmail, 'supplier@acme.test');
+    assert.equal(vendorSyncJson.item.recipientMailbox, 'vendor-2@taysupply.com');
+    assert.equal(vendorSyncJson.item.replies.length, 1);
+    assert.equal(smtp.captured.length, 0);
+
+    // Re-post same Message-ID without angle brackets (JMAP style) -> 200 deduplicated
+    const vendorDupRes = await outboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/outbound-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${webhookSecret}` },
+        body: JSON.stringify({
+          brandId: 'taysupply',
+          from: 'vendor-2@taysupply.com',
+          to: 'supplier@acme.test',
+          subject: 'PO #7741 — TPO Fasteners Quote',
+          text: 'Please quote 60 pallets delivered to Chicago.',
+          messageId: 'vendor-sent-1@taysupply.com',
+        }),
+      }),
+    );
+    assert.equal(vendorDupRes.status, 200);
+    const vendorDupJson = await vendorDupRes.json();
+    assert.equal(vendorDupJson.deduplicated, true);
+    assert.equal(vendorDupJson.id, vendorSyncJson.id);
+
+    // 3. Ingest inbound TAYCO email then sync Outlook reply via In-Reply-To (stripped brackets)
+    const inRes = await inboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/inbound-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${webhookSecret}` },
+        body: JSON.stringify({
+          brandId: 'tayco',
+          from: 'Jordan Reyes <jordan@commercialowner.test>',
+          to: 'info@tayco.llc',
+          subject: 'Roofing Inspection Request',
+          text: 'Need roof inspection next Tuesday.',
+          messageId: '<client-lead-99@commercialowner.test>',
+        }),
+      }),
+    );
+    assert.equal(inRes.status, 201);
+    const inJson = await inRes.json();
+    assert.equal(smtp.captured.length, 1);
+
+    const outReplyRes = await outboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/outbound-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${webhookSecret}` },
+        body: JSON.stringify({
+          brandId: 'tayco',
+          from: 'info@tayco.llc',
+          fromName: 'TAYCO LLC',
+          to: 'jordan@commercialowner.test',
+          subject: 'Re: Roofing Inspection Request',
+          text: 'Confirmed for Tuesday at 9am from Outlook.',
+          messageId: 'outlook-reply-99@tayco.llc',
+          inReplyTo: 'client-lead-99@commercialowner.test',
+          sentAt: '2026-12-01T18:10:00Z',
+        }),
+      }),
+    );
+    assert.equal(outReplyRes.status, 201);
+    const outReplyJson = await outReplyRes.json();
+    assert.equal(outReplyJson.deduplicated, false);
+    assert.equal(outReplyJson.attachedToSubmissionId, inJson.id);
+    assert.equal(outReplyJson.item.status, 'read');
+    assert.equal(outReplyJson.item.replies.length, 1);
+    assert.equal(outReplyJson.item.replies[0].fromEmail, 'info@tayco.llc');
+    assert.equal(smtp.captured.length, 1);
+
+    // 4. Portal compose -> outbound webhook with bracket-stripped Message-ID deduplicates cleanly
+    const portalComposeRes = await submissionsRoute.POST(
+      new Request('https://tayco.test/api/admin/submissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', origin: 'https://tayco.test', cookie },
+        body: JSON.stringify({
+          mode: 'compose',
+          fromChannelId: 'taysupply',
+          fromEmail: 'orders@taysupply.com',
+          to: 'buyer@midwest.test',
+          subject: 'Portal Sent Order #500',
+          body: 'Dispatched from portal admin.',
+        }),
+      }) as never,
+    );
+    assert.equal(portalComposeRes.status, 201);
+    const portalComposeJson = await portalComposeRes.json();
+    const portalMid = String(portalComposeJson.reply.providerId).replace(/^<|>$/g, '');
+    assert.ok(portalMid.length > 0);
+
+    const portalBridgeSyncRes = await outboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/outbound-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${webhookSecret}` },
+        body: JSON.stringify({
+          brandId: 'taysupply',
+          from: 'orders@taysupply.com',
+          to: 'buyer@midwest.test',
+          subject: 'Portal Sent Order #500',
+          text: 'Dispatched from portal admin.',
+          messageId: portalMid,
+        }),
+      }),
+    );
+    assert.equal(portalBridgeSyncRes.status, 200);
+    const portalBridgeSyncJson = await portalBridgeSyncRes.json();
+    assert.equal(portalBridgeSyncJson.deduplicated, true);
+    assert.equal(portalBridgeSyncJson.id, portalComposeJson.item.id);
+
+    // 5. Verify Inbox excludes standalone outbound while Sent & Replied includes all outbound & replied threads
+    const allItems = listWebsiteSubmissions(adminActor);
+    assert.equal(allItems.length, 3);
+    const counts = computeInboxFolderCounts(allItems);
+    assert.equal(counts.all, 1); // only the inbound TAYCO thread
+    assert.equal(counts.unread, 0);
+    assert.equal(counts.sent, 3); // vendor-2@ outbound + portal compose + replied TAYCO thread
+
+    const inboxVisible = allItems.filter((item) => matchesInboxFolder(item, 'all'));
+    assert.deepEqual(
+      inboxVisible.map((i) => i.id),
+      [inJson.id],
+    );
+    const sentVisible = allItems.filter((item) => matchesInboxFolder(item, 'sent'));
+    assert.equal(sentVisible.length, 3);
+    assert.ok(sentVisible.some((i) => i.id === vendorSyncJson.id));
+    assert.ok(sentVisible.some((i) => i.id === portalComposeJson.item.id));
+    assert.ok(sentVisible.some((i) => i.id === inJson.id));
   } finally {
     resetAdminMailRateLimitForTests();
     database().close();

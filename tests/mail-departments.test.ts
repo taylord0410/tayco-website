@@ -16,6 +16,7 @@ import {
 import { resetAdminMailRateLimitForTests } from '../lib/mail-rate-limit';
 import { sendAdminComposeEmail, sendAdminSubmissionReply } from '../lib/notifications';
 import {
+  appendSentEmailToStalwart,
   buildOversightSentRoutingSieveScript,
   buildOversightSieveScript,
   issueDepartmentAccess,
@@ -912,4 +913,105 @@ test('Sieve oversight and Sent routing builders emit validated anti-bounce and :
   );
   assert.ok(sentRouting.includes('fileinto :flags ["\\\\Seen"] "Sent Items";'));
   assert.equal(buildOversightSentRoutingSieveScript('info@taysupply.com', []), 'keep;\n');
+});
+
+test('appendSentEmailToStalwart imports portal-sent RFC5322 mail into sender & hub Sent Items without breaking SMTP on error', async () => {
+  const { state, cfg } = createMockStalwartHarness();
+  state.accounts.set('d', {
+    id: 'd',
+    '@type': 'User',
+    name: 'info',
+    domainId: 't',
+    description: 'TAYCO Hub',
+    aliases: {
+      '0': { enable: true, name: 'estimating', domainId: 't', description: 'Estimating' },
+    },
+    credentials: { '0': { credentialId: 'a', '@type': 'Password' } },
+  });
+  state.mailboxes.set('e', [
+    { id: 'e_in', name: 'Inbox', role: 'inbox', totalEmails: 0 },
+    { id: 'e_sent', name: 'Sent Items', role: 'sent', totalEmails: 0 },
+  ]);
+  state.mailboxes.set('g', [
+    { id: 'g_in', name: 'Inbox', role: 'inbox', totalEmails: 0 },
+    { id: 'g_sent', name: 'Sent Items', role: 'sent', totalEmails: 0 },
+  ]);
+  state.mailboxes.set('d', [
+    { id: 'd_in', name: 'Inbox', role: 'inbox', totalEmails: 0 },
+    { id: 'd_sent', name: 'Sent Items', role: 'sent', totalEmails: 0 },
+  ]);
+
+  // 1. Department account (vendors@) + hub (info@taysupply.com) -> saved in BOTH g and e Sent Items as $seen
+  const resVendors = await appendSentEmailToStalwart(
+    {
+      rawRfc5322: 'From: vendors@taysupply.com\r\nTo: a@b.test\r\nSubject: Vendor Sync\r\n\r\nHello',
+      fromEmail: 'vendors@taysupply.com',
+      channelHubEmail: 'info@taysupply.com',
+    },
+    cfg,
+  );
+  assert.equal(resVendors.skipped, false);
+  assert.deepEqual(resVendors.errors, []);
+  assert.deepEqual(resVendors.savedAccounts, ['g', 'e']);
+  assert.equal(state.emails.get('g')!.filter((m) => m.mailboxIds.g_sent && m.keywords.$seen).length, 1);
+  assert.equal(state.emails.get('e')!.filter((m) => m.mailboxIds.e_sent && m.keywords.$seen).length, 1);
+
+  // 2. Alias on hub (orders@taysupply.com) + hub -> deduplicates to single import on 'e'
+  const resOrders = await appendSentEmailToStalwart(
+    {
+      rawRfc5322: 'From: orders@taysupply.com\r\nTo: a@b.test\r\nSubject: Order Sync\r\n\r\nHello',
+      fromEmail: 'orders@taysupply.com',
+      channelHubEmail: 'info@taysupply.com',
+    },
+    cfg,
+  );
+  assert.deepEqual(resOrders.savedAccounts, ['e']);
+  assert.equal(state.emails.get('e')!.filter((m) => m.mailboxIds.e_sent).length, 2);
+
+  // 3. TAYCO hub / alias -> saved in 'd' Sent Items
+  const resTayco = await appendSentEmailToStalwart(
+    {
+      rawRfc5322: 'From: estimating@tayco.llc\r\nTo: c@d.test\r\nSubject: Bid\r\n\r\nHello',
+      fromEmail: 'estimating@tayco.llc',
+      channelHubEmail: 'info@tayco.llc',
+    },
+    cfg,
+  );
+  assert.deepEqual(resTayco.savedAccounts, ['d']);
+  assert.equal(state.emails.get('d')!.filter((m) => m.mailboxIds.d_sent && m.keywords.$seen).length, 1);
+
+  // 4. sendAdminComposeEmail calls appendSentToStalwart and succeeds even when append throws
+  const mockRawMessage = 'From: vendors@taysupply.com\r\nTo: supplier@test.local\r\nSubject: Test\r\n\r\nSync check body.';
+  let appendedPayload: { fromEmail: string; channelHubEmail?: string; rawRfc5322: string } | null = null;
+  const okCompose = await sendAdminComposeEmail({
+    brandId: 'taysupply',
+    fromEmail: 'vendors@taysupply.com',
+    toEmails: ['supplier@test.local'],
+    subject: 'Test Portal->Stalwart Hook',
+    bodyText: 'Sync check body.',
+    sendStalwart: async () => ({
+      accepted: true,
+      provider: 'stalwart',
+      messageId: '<portal-sync-test@taysupply.com>',
+      queueId: 'Q-1',
+      response: '250 OK',
+      recipients: ['supplier@test.local'],
+      tlsUpgraded: true,
+      raw: mockRawMessage,
+    }),
+    appendSentToStalwart: async (inp) => {
+      appendedPayload = {
+        fromEmail: inp.fromEmail,
+        channelHubEmail: inp.channelHubEmail,
+        rawRfc5322: inp.rawRfc5322,
+      };
+      throw new Error('simulated jmap timeout');
+    },
+  });
+  assert.equal(okCompose.ok, true);
+  assert.deepEqual(appendedPayload, {
+    fromEmail: 'vendors@taysupply.com',
+    channelHubEmail: 'info@taysupply.com',
+    rawRfc5322: mockRawMessage,
+  });
 });

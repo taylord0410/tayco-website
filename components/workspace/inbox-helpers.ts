@@ -538,3 +538,60 @@ export const THREAT_VERDICT_BADGE: Record<ThreatVerdict, { label: string; cls: s
     cls: "border-red-400/80 bg-red-600/25 text-red-100",
   },
 };
+
+export interface InboxFolderCounts {
+  all: number;
+  unread: number;
+  starred: number;
+  sent: number;
+  threats: number;
+  archived: number;
+  spamCount: number;
+}
+
+/**
+ * Matches inbox folder tabs while keeping standalone outbound threads strictly out of Inbox/Unread/Threats.
+ */
+export function matchesInboxFolder(
+  item: Pick<WebsiteSubmissionItem, "status" | "direction" | "isStarred" | "replies" | "threatAssessment">,
+  folder: InboxFolder,
+): boolean {
+  if (folder === "unread") return item.status === "unread" && item.direction !== "outbound";
+  if (folder === "starred") return Boolean(item.isStarred);
+  if (folder === "sent") {
+    return item.status !== "archived" && (item.direction === "outbound" || item.replies.length > 0);
+  }
+  if (folder === "threats") {
+    return (
+      item.status !== "archived" &&
+      item.direction !== "outbound" &&
+      (item.threatAssessment?.verdict === "quarantined" ||
+        item.threatAssessment?.verdict === "suspicious")
+    );
+  }
+  if (folder === "archived") return item.status === "archived";
+  return item.status !== "archived" && item.direction !== "outbound";
+}
+
+export function computeInboxFolderCounts(brandScoped: WebsiteSubmissionItem[]): InboxFolderCounts {
+  const activeInbound = brandScoped.filter((s) => s.status !== "archived" && s.direction !== "outbound");
+  return {
+    all: activeInbound.length,
+    unread: brandScoped.filter((s) => s.status === "unread" && s.direction !== "outbound").length,
+    starred: brandScoped.filter((s) => s.isStarred).length,
+    sent: brandScoped.filter(
+      (s) => s.status !== "archived" && (s.direction === "outbound" || s.replies.length > 0),
+    ).length,
+    threats: activeInbound.filter(
+      (s) =>
+        s.threatAssessment?.verdict === "quarantined" ||
+        s.threatAssessment?.verdict === "suspicious",
+    ).length,
+    archived: brandScoped.filter((s) => s.status === "archived").length,
+    spamCount: activeInbound.filter(
+      (s) =>
+        s.classification?.category === "outreach_spam" ||
+        s.classification?.category === "internal_test",
+    ).length,
+  };
+}

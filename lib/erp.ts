@@ -956,7 +956,7 @@ export function listWebsiteSubmissions(actor: Actor): WebsiteSubmissionItem[] {
   const db = database();
   const rows = db
     .prepare(
-      `SELECT ${SUBMISSION_SELECT_COLS} FROM website_submissions WHERE tenant_id=? ORDER BY created_at DESC LIMIT 200`,
+      `SELECT ${SUBMISSION_SELECT_COLS} FROM website_submissions WHERE tenant_id=? ORDER BY created_at DESC LIMIT 400`,
     )
     .all(actor.tenantId) as WebsiteSubmissionRow[];
   const replyRows = db
@@ -1192,6 +1192,7 @@ export function recordWebsiteSubmissionReply(
       );
     }
 
+    recordDedupMessageId(db, actor.tenantId, providerId, submissionId, now);
     audit(actor, 'submission_reply', submissionId);
     return {
       id,
@@ -1319,6 +1320,7 @@ export function recordOutboundEmailThread(
       attachmentsJson,
     );
 
+    recordDedupMessageId(db, actor.tenantId, providerId, id, now);
     audit(actor, 'outbound_email_compose', id);
     return hydrateWebsiteSubmissionRow(
       {
@@ -1420,6 +1422,53 @@ export function archiveSpamWebsiteSubmissions(
   });
 }
 
+function normalizeMessageIdToken(raw?: string | null): string {
+  return (raw || '')
+    .trim()
+    .replace(/^<+|>+$/g, '')
+    .trim()
+    .toLowerCase()
+    .slice(0, 256);
+}
+
+function findSubmissionIdByMessageId(
+  db: DatabaseSync,
+  tenantId: string,
+  rawId: string | null | undefined,
+): string | null {
+  const norm = normalizeMessageIdToken(rawId);
+  if (!norm) return null;
+  const dedupRow = db
+    .prepare(
+      "SELECT submission_id FROM inbound_email_dedup WHERE tenant_id=? AND lower(trim(replace(replace(message_id, '<', ''), '>', ''))) = ? LIMIT 1",
+    )
+    .get(tenantId, norm) as { submission_id: string } | undefined;
+  if (dedupRow?.submission_id) return dedupRow.submission_id;
+
+  const replyRow = db
+    .prepare(
+      "SELECT submission_id FROM website_submission_replies WHERE tenant_id=? AND provider_id IS NOT NULL AND lower(trim(replace(replace(provider_id, '<', ''), '>', ''))) = ? LIMIT 1",
+    )
+    .get(tenantId, norm) as { submission_id: string } | undefined;
+  if (replyRow?.submission_id) return replyRow.submission_id;
+
+  return null;
+}
+
+function recordDedupMessageId(
+  db: DatabaseSync,
+  tenantId: string,
+  rawId: string | null | undefined,
+  submissionId: string,
+  createdAt: string,
+): void {
+  const norm = normalizeMessageIdToken(rawId);
+  if (!norm) return;
+  db.prepare(
+    'INSERT OR IGNORE INTO inbound_email_dedup(tenant_id,message_id,submission_id,created_at) VALUES(?,?,?,?)',
+  ).run(tenantId, norm, submissionId, createdAt);
+}
+
 function parseMailboxFrom(rawFrom: string, fallbackName?: string): { name: string; email: string } {
   const cleaned = rawFrom.trim();
   const match = cleaned.match(/^(.*)<([^<>]+)>$/);
@@ -1429,6 +1478,19 @@ function parseMailboxFrom(rawFrom: string, fallbackName?: string): { name: strin
   }
   const parsedDisplay = match ? match[1].trim().replace(/^["']|["']$/g, '') : '';
   const name = (fallbackName?.trim() || parsedDisplay || email.split('@')[0] || 'Email Sender').slice(0, 160);
+  return { name, email };
+}
+
+function parsePrimaryRecipient(rawTo: string): { name: string; email: string } {
+  const matchToken = rawTo.match(/(?:"[^"]*"\s*<[^<>]+>|[^,;\n<>]*<[^<>]+>|[^\s,;\n<>]+@[^\s,;\n<>]+)/);
+  const candidate = (matchToken ? matchToken[0] : rawTo).trim();
+  const angleMatch = candidate.match(/^(.*)<([^<>]+)>$/);
+  const email = (angleMatch ? angleMatch[2] : candidate).trim().toLowerCase();
+  if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) || email.length > 254) {
+    throw new ErpError(422, 'Invalid recipient email address.');
+  }
+  const parsedDisplay = angleMatch ? angleMatch[1].trim().replace(/^["']|["']$/g, '') : '';
+  const name = (parsedDisplay || email.split('@')[0] || email).slice(0, 160);
   return { name, email };
 }
 
@@ -1479,15 +1541,13 @@ export function ingestInboundWebsiteEmail(input: {
   return transact(() => {
     const db = database();
     if (messageId) {
-      const dup = db
-        .prepare('SELECT submission_id FROM inbound_email_dedup WHERE tenant_id=? AND message_id=?')
-        .get(tenantId, messageId) as { submission_id: string } | undefined;
-      if (dup) {
+      const existingSubId = findSubmissionIdByMessageId(db, tenantId, messageId);
+      if (existingSubId) {
         const existingRow = db
           .prepare(
             `SELECT ${SUBMISSION_SELECT_COLS} FROM website_submissions WHERE id=? AND tenant_id=?`,
           )
-          .get(dup.submission_id, tenantId) as WebsiteSubmissionRow | undefined;
+          .get(existingSubId, tenantId) as WebsiteSubmissionRow | undefined;
         if (existingRow) {
           const replyRows = db
             .prepare(
@@ -1566,12 +1626,7 @@ export function ingestInboundWebsiteEmail(input: {
     );
 
     if (messageId) {
-      db.prepare('INSERT OR REPLACE INTO inbound_email_dedup(tenant_id,message_id,submission_id,created_at) VALUES(?,?,?,?)').run(
-        tenantId,
-        messageId,
-        id,
-        createdAt,
-      );
+      recordDedupMessageId(db, tenantId, messageId, id, createdAt);
     }
 
     const row: WebsiteSubmissionRow = {
@@ -1599,6 +1654,286 @@ export function ingestInboundWebsiteEmail(input: {
 
     return {
       ...hydrateWebsiteSubmissionRow(row, cipherKey, []),
+      deduplicated: false,
+    };
+  });
+}
+
+export function ingestOutboundWebsiteEmail(input: {
+  id?: string;
+  from: string;
+  fromName?: string;
+  to: string;
+  cc?: string;
+  subject: string;
+  text?: string;
+  html?: string;
+  messageId?: string;
+  inReplyTo?: string;
+  references?: string;
+  brandId?: string;
+  sentAt?: string;
+  tenantId?: string;
+  attachments?: StoredEmailAttachmentMeta[];
+}): WebsiteSubmissionItem & { deduplicated: boolean; attachedToSubmissionId?: string } {
+  const cipherKey = submissionCipherKey();
+  const tenantId = input.tenantId || process.env.TAYCO_PUBLIC_TENANT_ID || 'tayco_llc';
+  const { name: fromName, email: fromEmail } = parseMailboxFrom(
+    text(input.from, 'sender address', 320),
+    input.fromName,
+  );
+  const rawTo = text(input.to, 'recipient mailbox', 1000);
+  const { name: primaryToName, email: primaryToEmail } = parsePrimaryRecipient(rawTo);
+  const toJoined = rawTo.slice(0, 500);
+  const ccMailbox = typeof input.cc === 'string' ? input.cc.trim().slice(0, 1000) : '';
+  const explicitChannel = input.brandId ? getMailChannelById(input.brandId) : null;
+  const channel = explicitChannel ?? resolveMailChannelForMailbox(fromEmail, input.brandId);
+  const subject = (
+    typeof input.subject === 'string' && input.subject.trim() ? input.subject.trim() : '(No subject)'
+  ).slice(0, 300);
+  const rawText = typeof input.text === 'string' ? input.text.trim() : '';
+  const rawHtml = typeof input.html === 'string' ? input.html.trim() : '';
+  const bodyText = (rawText || (rawHtml ? stripHtmlFallback(rawHtml) : '') || '(No text body)').slice(
+    0,
+    20_000,
+  );
+  const messageId =
+    typeof input.messageId === 'string' && input.messageId.trim()
+      ? input.messageId.trim().slice(0, 256)
+      : '';
+  const inReplyTo =
+    typeof input.inReplyTo === 'string' && input.inReplyTo.trim()
+      ? input.inReplyTo.trim().slice(0, 256)
+      : '';
+  const references =
+    typeof input.references === 'string' && input.references.trim()
+      ? input.references.trim().slice(0, 500)
+      : '';
+  const parsedDate = input.sentAt ? new Date(input.sentAt) : null;
+  const sentAt =
+    parsedDate && Number.isFinite(parsedDate.getTime()) ? parsedDate.toISOString() : new Date().toISOString();
+  const attachmentsJson = formatStoredAttachmentsJson(input.attachments);
+  const parsedAttachments = parseReplyAttachments(attachmentsJson);
+
+  return transact(() => {
+    const db = database();
+    if (messageId) {
+      const existingSubId = findSubmissionIdByMessageId(db, tenantId, messageId);
+      if (existingSubId) {
+        const existingRow = db
+          .prepare(`SELECT ${SUBMISSION_SELECT_COLS} FROM website_submissions WHERE id=? AND tenant_id=?`)
+          .get(existingSubId, tenantId) as WebsiteSubmissionRow | undefined;
+        if (existingRow) {
+          const replyRows = db
+            .prepare(
+              `SELECT ${REPLY_SELECT_COLS} FROM website_submission_replies WHERE submission_id=? AND tenant_id=? ORDER BY sent_at ASC`,
+            )
+            .all(existingRow.id, tenantId) as WebsiteSubmissionReplyRow[];
+          return {
+            ...hydrateWebsiteSubmissionRow(existingRow, cipherKey, replyRows.map(mapReplyRow)),
+            deduplicated: true,
+          };
+        }
+      }
+    }
+
+    const candidateRefs: string[] = [];
+    if (inReplyTo) candidateRefs.push(inReplyTo);
+    if (references) {
+      const refTokens = references
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      for (let i = refTokens.length - 1; i >= 0; i -= 1) {
+        candidateRefs.push(refTokens[i]);
+      }
+    }
+
+    let matchedParentRow: WebsiteSubmissionRow | undefined;
+    for (const candidate of candidateRefs) {
+      const foundId = findSubmissionIdByMessageId(db, tenantId, candidate);
+      if (!foundId) continue;
+      const row = db
+        .prepare(`SELECT ${SUBMISSION_SELECT_COLS} FROM website_submissions WHERE id=? AND tenant_id=?`)
+        .get(foundId, tenantId) as WebsiteSubmissionRow | undefined;
+      if (row) {
+        matchedParentRow = row;
+        break;
+      }
+    }
+
+    if (matchedParentRow) {
+      const replyId = randomUUID();
+      db.prepare(
+        'INSERT INTO website_submission_replies(id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at,brand_id,from_name,cc,bcc,attachments_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      ).run(
+        replyId,
+        matchedParentRow.id,
+        tenantId,
+        fromEmail,
+        toJoined,
+        fromEmail,
+        subject,
+        bodyText,
+        messageId || null,
+        fromEmail,
+        sentAt,
+        channel.id,
+        fromName,
+        ccMailbox,
+        '',
+        attachmentsJson,
+      );
+
+      if (matchedParentRow.status === 'unread') {
+        db.prepare("UPDATE website_submissions SET status='read', read_at=?, read_by=? WHERE id=? AND tenant_id=?").run(
+          sentAt,
+          fromEmail,
+          matchedParentRow.id,
+          tenantId,
+        );
+        matchedParentRow = {
+          ...matchedParentRow,
+          status: 'read',
+          read_at: sentAt,
+          read_by: fromEmail,
+        };
+      }
+
+      if (messageId) {
+        recordDedupMessageId(db, tenantId, messageId, matchedParentRow.id, sentAt);
+      }
+
+      const replyRows = db
+        .prepare(
+          `SELECT ${REPLY_SELECT_COLS} FROM website_submission_replies WHERE submission_id=? AND tenant_id=? ORDER BY sent_at ASC`,
+        )
+        .all(matchedParentRow.id, tenantId) as WebsiteSubmissionReplyRow[];
+      return {
+        ...hydrateWebsiteSubmissionRow(matchedParentRow, cipherKey, replyRows.map(mapReplyRow)),
+        deduplicated: false,
+        attachedToSubmissionId: matchedParentRow.id,
+      };
+    }
+
+    const id =
+      typeof input.id === 'string' && /^[A-Za-z0-9_-]{8,100}$/.test(input.id.trim())
+        ? input.id.trim()
+        : randomUUID();
+    const replyId = randomUUID();
+    const payload: Record<string, unknown> = {
+      source: 'outbound_email_sync',
+      direction: 'outbound',
+      brandId: channel.id,
+      recipientMailbox: fromEmail,
+      from: fromName ? `${fromName} <${fromEmail}>` : fromEmail,
+      fromEmail,
+      fromName,
+      email: primaryToEmail,
+      to: toJoined,
+      ...(ccMailbox ? { cc: ccMailbox } : {}),
+      subject,
+      text: rawText || bodyText,
+      ...(rawHtml ? { html: rawHtml.slice(0, 50_000) } : {}),
+      ...(messageId ? { messageId, message_id: messageId } : {}),
+      ...(inReplyTo ? { inReplyTo } : {}),
+      ...(references ? { references } : {}),
+      ...(parsedAttachments ? { attachments: parsedAttachments } : {}),
+      sentAt,
+    };
+    const encrypted = encryptSubmissionPayload(payload);
+
+    db.prepare(
+      "INSERT INTO website_submissions(id,tenant_id,form_kind,sender_name,sender_email,sender_phone,company_or_type,location,summary,payload_encrypted,status,created_at,read_at,read_by,category_override,brand_id,recipient_mailbox,in_reply_to,is_starred,direction,cc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,0,'outbound',?)",
+    ).run(
+      id,
+      tenantId,
+      'email',
+      primaryToName,
+      primaryToEmail,
+      '',
+      subject,
+      fromEmail,
+      bodyText.slice(0, 10_000),
+      encrypted,
+      'read',
+      sentAt,
+      sentAt,
+      fromEmail,
+      channel.id,
+      fromEmail,
+      messageId || null,
+      ccMailbox,
+    );
+
+    db.prepare(
+      'INSERT INTO website_submission_replies(id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at,brand_id,from_name,cc,bcc,attachments_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    ).run(
+      replyId,
+      id,
+      tenantId,
+      fromEmail,
+      toJoined,
+      fromEmail,
+      subject,
+      bodyText,
+      messageId || null,
+      fromEmail,
+      sentAt,
+      channel.id,
+      fromName,
+      ccMailbox,
+      '',
+      attachmentsJson,
+    );
+
+    if (messageId) {
+      recordDedupMessageId(db, tenantId, messageId, id, sentAt);
+    }
+
+    const row: WebsiteSubmissionRow = {
+      id,
+      form_kind: 'email',
+      sender_name: primaryToName,
+      sender_email: primaryToEmail,
+      sender_phone: '',
+      company_or_type: subject,
+      location: fromEmail,
+      summary: bodyText.slice(0, 10_000),
+      payload_encrypted: encrypted,
+      status: 'read',
+      created_at: sentAt,
+      read_at: sentAt,
+      read_by: fromEmail,
+      category_override: null,
+      brand_id: channel.id,
+      recipient_mailbox: fromEmail,
+      in_reply_to: messageId || null,
+      is_starred: 0,
+      direction: 'outbound',
+      cc: ccMailbox,
+    };
+
+    const syncedReply: WebsiteSubmissionReply = {
+      id: replyId,
+      submissionId: id,
+      tenantId,
+      fromEmail,
+      ...(fromName ? { fromName } : {}),
+      toEmail: toJoined,
+      ...(ccMailbox ? { cc: ccMailbox } : {}),
+      replyTo: fromEmail,
+      subject,
+      bodyText,
+      providerId: messageId || null,
+      sentBy: fromEmail,
+      sentAt,
+      brandId: channel.id,
+      ...(parsedAttachments ? { attachments: parsedAttachments } : {}),
+    };
+
+    return {
+      ...hydrateWebsiteSubmissionRow(row, cipherKey, [syncedReply]),
       deduplicated: false,
     };
   });

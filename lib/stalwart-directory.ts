@@ -1480,3 +1480,113 @@ export async function promoteAliasToDepartment(
     failedCount,
   };
 }
+
+export interface AppendSentEmailInput {
+  rawRfc5322: string;
+  fromEmail: string;
+  channelHubEmail?: string;
+  receivedAt?: string;
+}
+
+export interface AppendSentEmailResult {
+  savedAccounts: string[];
+  skipped: boolean;
+  errors: string[];
+}
+
+export async function appendSentEmailToStalwart(
+  input: AppendSentEmailInput,
+  overrides?: StalwartDirectoryConfig,
+): Promise<AppendSentEmailResult> {
+  if (!isStalwartDirectoryConfigured(overrides)) {
+    return { savedAccounts: [], skipped: true, errors: [] };
+  }
+  const cfg = resolveDirectoryConfig(overrides);
+  const { managedDomainsById, managedUsers } = await fetchManagedDirectoryData(cfg);
+
+  const resolveAccountId = (rawEmail?: string): string | null => {
+    const clean = (rawEmail || '').trim().toLowerCase();
+    if (!clean || !clean.includes('@')) return null;
+    const direct = managedUsers.find((u) => u.email === clean);
+    if (direct) return direct.account.id;
+    for (const u of managedUsers) {
+      for (const alias of extractAliasList(u.account)) {
+        if (alias.enable === false) continue;
+        const domName = managedDomainsById.get(alias.domainId)?.name;
+        if (domName && `${alias.name.trim().toLowerCase()}@${domName}` === clean) {
+          return u.account.id;
+        }
+      }
+    }
+    return null;
+  };
+
+  const targetAccountIds: string[] = [];
+  for (const addr of [input.fromEmail, input.channelHubEmail]) {
+    const acctId = resolveAccountId(addr);
+    if (acctId && !targetAccountIds.includes(acctId)) {
+      targetAccountIds.push(acctId);
+    }
+  }
+
+  const savedAccounts: string[] = [];
+  const errors: string[] = [];
+
+  for (const accountId of targetAccountIds) {
+    try {
+      const mbRes = await callJmap(
+        cfg,
+        ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'],
+        [['Mailbox/get', { accountId }, 'mb0']],
+      );
+      const mbList = (mbRes.get('mb0') as { list?: RawMailbox[] } | undefined)?.list ?? [];
+      const sentMb =
+        mbList.find((m) => m.role?.toLowerCase() === 'sent') ??
+        mbList.find((m) => m.name?.trim().toLowerCase() === 'sent items');
+      if (!sentMb) {
+        errors.push(`Sent mailbox not found for account ${accountId}`);
+        continue;
+      }
+
+      const blobId = await uploadJmapBlob(cfg, accountId, 'message/rfc822', input.rawRfc5322);
+      const impRes = await callJmap(
+        cfg,
+        ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'],
+        [
+          [
+            'Email/import',
+            {
+              accountId,
+              emails: {
+                m0: {
+                  blobId,
+                  mailboxIds: { [sentMb.id]: true },
+                  keywords: { $seen: true },
+                  ...(input.receivedAt ? { receivedAt: input.receivedAt } : {}),
+                },
+              },
+            },
+            'im0',
+          ],
+        ],
+      );
+      const impPayload = impRes.get('im0') as
+        | { created?: Record<string, unknown>; notCreated?: Record<string, { description?: string; type?: string }> }
+        | undefined;
+      if (impPayload?.created?.m0) {
+        savedAccounts.push(accountId);
+      } else {
+        const errInfo = impPayload?.notCreated?.m0;
+        errors.push(errInfo?.description || errInfo?.type || `Email/import failed for account ${accountId}`);
+      }
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : `Failed for account ${accountId}`);
+    }
+  }
+
+  return {
+    savedAccounts,
+    skipped: false,
+    errors,
+  };
+}

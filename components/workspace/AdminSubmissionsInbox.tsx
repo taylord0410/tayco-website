@@ -17,9 +17,11 @@ import {
   PRIORITY_BADGE,
   THREAT_VERDICT_BADGE,
   buildChannelsList,
+  computeInboxFolderCounts,
   formatFileSize,
   formatRelativeTime,
   formatTime,
+  matchesInboxFolder,
   resolveChannelForItem,
   type InboxFolder,
 } from "./inbox-helpers";
@@ -83,32 +85,15 @@ export function AdminSubmissionsInbox({
     [submissions, brandFilter, channels],
   );
 
-  const folderCounts = useMemo(() => {
-    const active = brandScoped.filter((s) => s.status !== "archived");
-    return {
-      all: active.length,
-      unread: brandScoped.filter((s) => s.status === "unread").length,
-      starred: brandScoped.filter((s) => s.isStarred).length,
-      sent: brandScoped.filter((s) => s.direction === "outbound" || s.replies.length > 0).length,
-      threats: active.filter(
-        (s) =>
-          s.threatAssessment?.verdict === "quarantined" ||
-          s.threatAssessment?.verdict === "suspicious",
-      ).length,
-      archived: brandScoped.filter((s) => s.status === "archived").length,
-      spamCount: active.filter(
-        (s) =>
-          s.classification?.category === "outreach_spam" ||
-          s.classification?.category === "internal_test",
-      ).length,
-    };
-  }, [brandScoped]);
+  const folderCounts = useMemo(
+    () => computeInboxFolderCounts(brandScoped),
+    [brandScoped],
+  );
 
   const categoryCounts = useMemo(() => {
-    const base =
-      folder === "archived"
-        ? brandScoped.filter((s) => s.status === "archived")
-        : brandScoped.filter((s) => s.status !== "archived");
+    const base = brandScoped.filter((s) =>
+      matchesInboxFolder(s, folder === "archived" ? "archived" : folder === "sent" ? "sent" : "all"),
+    );
     const map: Record<CategoryFilter, number> = {
       all: base.length,
       client_lead: 0,
@@ -127,20 +112,7 @@ export function AdminSubmissionsInbox({
   const visibleSubmissions = useMemo(() => {
     const q = search.trim().toLowerCase();
     return brandScoped.filter((item) => {
-      if (folder === "unread" && item.status !== "unread") return false;
-      if (folder === "starred" && !item.isStarred) return false;
-      if (folder === "sent" && item.direction !== "outbound" && item.replies.length === 0) {
-        return false;
-      }
-      if (
-        folder === "threats" &&
-        item.threatAssessment?.verdict !== "quarantined" &&
-        item.threatAssessment?.verdict !== "suspicious"
-      ) {
-        return false;
-      }
-      if (folder === "archived" && item.status !== "archived") return false;
-      if (folder === "all" && item.status === "archived") return false;
+      if (!matchesInboxFolder(item, folder)) return false;
 
       if (categoryFilter !== "all" && item.classification?.category !== categoryFilter) {
         return false;
