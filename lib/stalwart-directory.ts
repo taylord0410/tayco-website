@@ -17,6 +17,7 @@ export const RESERVED_NON_PROMOTABLE_LOCALS = new Set([
 
 export const PROTECTED_CREDENTIAL_SLOTS = new Set(['a', '0']);
 export const OVERSIGHT_SCRIPT_NAME = 'copy-to-info-oversight';
+export const OVERSIGHT_SENT_ROUTING_SCRIPT_NAME = 'file-department-sent';
 
 const DEFAULT_ADMIN_ACCOUNT_ID = 'd333333';
 const DEFAULT_MAIL_HOST = 'mail.tayco.llc';
@@ -348,8 +349,76 @@ export function parseSieveCopyTarget(sieveSource: string): string | null {
   return candidate.includes('@') ? candidate : null;
 }
 
-export function buildOversightSieveScript(oversightEmail: string): string {
-  return `require ["copy"];\nredirect :copy "${oversightEmail}";\nkeep;\n`;
+function sanitizeSieveAddress(address: string): string {
+  return address.trim().toLowerCase().replace(/["\\\r\n]/g, '');
+}
+
+function normalizeSieveAddresses(addresses: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of addresses) {
+    const clean = sanitizeSieveAddress(raw);
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function buildOversightSieveScript(
+  oversightEmail: string,
+  departmentSenderAddresses: string[] = [],
+): string {
+  const cleanOversight = sanitizeSieveAddress(oversightEmail);
+  const cleanSenders = normalizeSieveAddresses(departmentSenderAddresses);
+  const lines = [
+    'require ["copy"];',
+    `if address :is "from" "${cleanOversight}" {`,
+    '  keep;',
+    '  stop;',
+    '}',
+  ];
+  if (cleanSenders.length > 0) {
+    const senderList = cleanSenders.map((addr) => `  "${addr}"`).join(',\n');
+    lines.push(
+      'if address :is "from" [',
+      senderList,
+      '] {',
+      `  redirect :copy "${cleanOversight}";`,
+      '  discard;',
+      '  stop;',
+      '}',
+    );
+  }
+  lines.push(`redirect :copy "${cleanOversight}";`, 'keep;', '');
+  return lines.join('\n');
+}
+
+export function buildOversightSentRoutingSieveScript(
+  oversightEmail: string,
+  departmentSenderAddresses: string[],
+): string {
+  const cleanOversight = sanitizeSieveAddress(oversightEmail);
+  const cleanSenders = normalizeSieveAddresses(departmentSenderAddresses);
+  if (cleanSenders.length === 0) {
+    return 'keep;\n';
+  }
+  const senderList = cleanSenders.map((addr) => `    "${addr}"`).join(',\n');
+  return [
+    'require ["fileinto", "imap4flags"];',
+    'if allof (',
+    '  address :is "from" [',
+    senderList,
+    '  ],',
+    `  not address :is "to" "${cleanOversight}"`,
+    ') {',
+    '  fileinto :flags ["\\\\Seen"] "Sent Items";',
+    '  stop;',
+    '}',
+    'keep;',
+    '',
+  ].join('\n');
 }
 
 function reindexAliases(aliases: RawStalwartAlias[]): Record<string, RawStalwartAlias> {
@@ -1354,7 +1423,7 @@ export async function promoteAliasToDepartment(
   }
 
   // 3) Upload, validate, and activate Sieve :copy oversight script on the new department account
-  const sieveScript = buildOversightSieveScript(oversight.email);
+  const sieveScript = buildOversightSieveScript(oversight.email, [target.email]);
   const sieveBlobId = await uploadJmapBlob(cfg, newAccountId, 'application/sieve', sieveScript);
   const valRes = await callJmap(
     cfg,

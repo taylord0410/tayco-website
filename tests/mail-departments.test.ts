@@ -16,8 +16,13 @@ import {
 import { resetAdminMailRateLimitForTests } from '../lib/mail-rate-limit';
 import { sendAdminComposeEmail, sendAdminSubmissionReply } from '../lib/notifications';
 import {
+  buildOversightSentRoutingSieveScript,
+  buildOversightSieveScript,
   issueDepartmentAccess,
   listDepartmentMailboxes,
+  OVERSIGHT_SCRIPT_NAME,
+  OVERSIGHT_SENT_ROUTING_SCRIPT_NAME,
+  parseSieveCopyTarget,
   promoteAliasToDepartment,
   revokeDepartmentAccess,
   StalwartDirectoryError,
@@ -710,6 +715,13 @@ test('Stalwart directory isolation rejects atlasbank.us, rolls back aliases, and
   assert.equal(promoted.oversightEmail, 'info@taysupply.com');
   assert.equal(promoted.copiedCount, 2); // emblob1 (To:) + emblob2 (Delivered-To:)
   assert.equal(promoted.failedCount, 0);
+  const promotedSieve = state.sieveScripts.get(promoted.accountId)?.find((s) => s.isActive);
+  assert.equal(promotedSieve?.name, OVERSIGHT_SCRIPT_NAME);
+  const promotedSieveText = String(state.blobs.get(promotedSieve!.blobId));
+  assert.equal(parseSieveCopyTarget(promotedSieveText), 'info@taysupply.com');
+  assert.match(promotedSieveText, /if address :is "from" "info@taysupply\.com"/);
+  assert.match(promotedSieveText, /"orders@taysupply\.com"/);
+  assert.match(promotedSieveText, /discard;/);
   // Original hub emails stayed intact AND remaining hub aliases reindexed cleanly "0","1","2"
   assert.equal(state.emails.get('e')!.length, 3);
   assert.deepEqual(Object.keys(state.accounts.get('e')!.aliases), ['0', '1', '2']);
@@ -817,4 +829,87 @@ test('/api/admin/mail-departments route enforces 401 unauth, 403 non-admin, 403 
       // Ignore Windows temp file lock
     }
   }
+});
+
+test('Sieve oversight and Sent routing builders emit validated anti-bounce and :flags Seen rules', () => {
+  assert.equal(OVERSIGHT_SCRIPT_NAME, 'copy-to-info-oversight');
+  assert.equal(OVERSIGHT_SENT_ROUTING_SCRIPT_NAME, 'file-department-sent');
+
+  const defaultOversight = buildOversightSieveScript('info@taysupply.com');
+  assert.equal(
+    defaultOversight,
+    [
+      'require ["copy"];',
+      'if address :is "from" "info@taysupply.com" {',
+      '  keep;',
+      '  stop;',
+      '}',
+      'redirect :copy "info@taysupply.com";',
+      'keep;',
+      '',
+    ].join('\n'),
+  );
+  assert.equal(parseSieveCopyTarget(defaultOversight), 'info@taysupply.com');
+  assert.doesNotMatch(defaultOversight, /discard;/);
+
+  const deptOversight = buildOversightSieveScript('Info@TaySupply.com', [
+    'vendors@taysupply.com',
+    'vendor-supervisor@taysupply.com',
+    'vendor-1@taysupply.com',
+    'vendor-2@taysupply.com',
+    'VENDOR-2@taysupply.com',
+  ]);
+  assert.equal(
+    deptOversight,
+    [
+      'require ["copy"];',
+      'if address :is "from" "info@taysupply.com" {',
+      '  keep;',
+      '  stop;',
+      '}',
+      'if address :is "from" [',
+      '  "vendors@taysupply.com",',
+      '  "vendor-supervisor@taysupply.com",',
+      '  "vendor-1@taysupply.com",',
+      '  "vendor-2@taysupply.com"',
+      '] {',
+      '  redirect :copy "info@taysupply.com";',
+      '  discard;',
+      '  stop;',
+      '}',
+      'redirect :copy "info@taysupply.com";',
+      'keep;',
+      '',
+    ].join('\n'),
+  );
+  assert.equal(parseSieveCopyTarget(deptOversight), 'info@taysupply.com');
+
+  const sentRouting = buildOversightSentRoutingSieveScript('Info@TaySupply.com', [
+    'vendors@taysupply.com',
+    'vendor-supervisor@taysupply.com',
+    'vendor-1@taysupply.com',
+    'vendor-2@taysupply.com',
+  ]);
+  assert.equal(
+    sentRouting,
+    [
+      'require ["fileinto", "imap4flags"];',
+      'if allof (',
+      '  address :is "from" [',
+      '    "vendors@taysupply.com",',
+      '    "vendor-supervisor@taysupply.com",',
+      '    "vendor-1@taysupply.com",',
+      '    "vendor-2@taysupply.com"',
+      '  ],',
+      '  not address :is "to" "info@taysupply.com"',
+      ') {',
+      '  fileinto :flags ["\\\\Seen"] "Sent Items";',
+      '  stop;',
+      '}',
+      'keep;',
+      '',
+    ].join('\n'),
+  );
+  assert.ok(sentRouting.includes('fileinto :flags ["\\\\Seen"] "Sent Items";'));
+  assert.equal(buildOversightSentRoutingSieveScript('info@taysupply.com', []), 'keep;\n');
 });
