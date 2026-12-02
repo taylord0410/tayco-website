@@ -2,6 +2,20 @@ import { randomBytes } from 'node:crypto';
 
 export const MANAGED_DOMAINS = new Set(['taysupply.com', 'tayco.llc']);
 
+export const DOMAIN_HUB_LOCAL_PARTS: Record<string, string> = {
+  'tayco.llc': 'general',
+  'taysupply.com': 'info',
+};
+
+export function resolveDomainHubLocalPart(domain: string, existingLocals?: Set<string>): string {
+  const cleanDomain = domain.trim().toLowerCase();
+  const preferred = DOMAIN_HUB_LOCAL_PARTS[cleanDomain] ?? 'info';
+  if (existingLocals && !existingLocals.has(preferred) && existingLocals.has('info')) {
+    return 'info';
+  }
+  return preferred;
+}
+
 export const RESERVED_NON_PROMOTABLE_LOCALS = new Set([
   'info',
   'postmaster',
@@ -16,7 +30,7 @@ export const RESERVED_NON_PROMOTABLE_LOCALS = new Set([
 ]);
 
 export const PROTECTED_CREDENTIAL_SLOTS = new Set(['a', '0']);
-export const ISOLATED_NON_OVERSIGHT_DEPARTMENTS = new Set(['development', 'projects']);
+export const ISOLATED_NON_OVERSIGHT_DEPARTMENTS = new Set(['development']);
 export const OVERSIGHT_SCRIPT_NAME = 'copy-to-info-oversight';
 export const OVERSIGHT_SENT_ROUTING_SCRIPT_NAME = 'file-department-sent';
 
@@ -1095,11 +1109,25 @@ export async function listDepartmentMailboxes(
   const { domainByName, managedDomainsById, managedUsers } =
     await fetchManagedDirectoryData(cfg);
 
+  const localsByDomain = new Map<string, Set<string>>();
+  for (const item of managedUsers) {
+    let set = localsByDomain.get(item.domain.name);
+    if (!set) {
+      set = new Set<string>();
+      localsByDomain.set(item.domain.name, set);
+    }
+    set.add(item.localPart);
+  }
+
   const hubAccounts: HubMailboxSummary[] = [];
   const deptUsers: typeof managedUsers = [];
 
   for (const item of managedUsers) {
-    if (item.localPart === 'info') {
+    const domainHubLocal = resolveDomainHubLocalPart(
+      item.domain.name,
+      localsByDomain.get(item.domain.name),
+    );
+    if (item.localPart === domainHubLocal) {
       const aliases: HubAliasSummary[] = extractAliasList(item.account)
         .filter((alias) => managedDomainsById.has(alias.domainId))
         .map((alias) => {
@@ -1110,7 +1138,8 @@ export async function listDepartmentMailboxes(
             email: `${cleanLocal}@${aliasDomain.name}`,
             description: (alias.description ?? '').trim(),
             enable: alias.enable !== false,
-            promotable: !RESERVED_NON_PROMOTABLE_LOCALS.has(cleanLocal),
+            promotable:
+              cleanLocal !== domainHubLocal && !RESERVED_NON_PROMOTABLE_LOCALS.has(cleanLocal),
           };
         })
         .sort((a, b) => a.email.localeCompare(b.email));
@@ -1122,7 +1151,10 @@ export async function listDepartmentMailboxes(
         displayName: (item.account.description ?? '').trim() || item.email,
         aliases,
       });
-    } else if (!RESERVED_NON_PROMOTABLE_LOCALS.has(item.localPart)) {
+    } else if (
+      item.localPart === 'info' ||
+      !RESERVED_NON_PROMOTABLE_LOCALS.has(item.localPart)
+    ) {
       deptUsers.push(item);
     }
   }
@@ -1234,7 +1266,11 @@ export async function issueDepartmentAccess(
 ): Promise<IssueDepartmentAccessResult> {
   const cfg = resolveDirectoryConfig(overrides);
   const dept = parseManagedEmail(input.departmentEmail, 'department email');
-  if (dept.localPart === 'info' || RESERVED_NON_PROMOTABLE_LOCALS.has(dept.localPart)) {
+  const domainHubLocal = resolveDomainHubLocalPart(dept.domain);
+  const isPrimaryHubOrSystem =
+    dept.localPart === domainHubLocal ||
+    (dept.localPart !== 'info' && RESERVED_NON_PROMOTABLE_LOCALS.has(dept.localPart));
+  if (isPrimaryHubOrSystem) {
     throw new StalwartDirectoryError(
       403,
       `Cannot issue isolated department credentials on shared primary account "${dept.email}".`,
@@ -1399,7 +1435,11 @@ export async function revokeDepartmentAccess(
 ): Promise<RevokeDepartmentAccessResult> {
   const cfg = resolveDirectoryConfig(overrides);
   const dept = parseManagedEmail(input.departmentEmail, 'department email');
-  if (dept.localPart === 'info' || RESERVED_NON_PROMOTABLE_LOCALS.has(dept.localPart)) {
+  const domainHubLocal = resolveDomainHubLocalPart(dept.domain);
+  const isPrimaryHubOrSystem =
+    dept.localPart === domainHubLocal ||
+    (dept.localPart !== 'info' && RESERVED_NON_PROMOTABLE_LOCALS.has(dept.localPart));
+  if (isPrimaryHubOrSystem) {
     throw new StalwartDirectoryError(
       403,
       `Cannot revoke credentials on primary shared account "${dept.email}".`,
@@ -1717,7 +1757,7 @@ export async function promoteAliasToDepartment(
   }
 
   const oversight = parseManagedEmail(
-    input.oversightEmail?.trim() || `info@${target.domain}`,
+    input.oversightEmail?.trim() || `${resolveDomainHubLocalPart(target.domain)}@${target.domain}`,
     'oversight email',
   );
 

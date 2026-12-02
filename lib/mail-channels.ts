@@ -100,15 +100,22 @@ function buildTaycoAddressSmtpCredentials(): Record<string, AddressSmtpCredentia
       map[addr] = cred;
     }
   }
-  const devUser = process.env.TAYCO_DEVELOPMENT_SMTP_USER?.trim() || 'development@tayco.llc';
-  const devPass = process.env.TAYCO_DEVELOPMENT_SMTP_PASS || '';
-  if (devUser && devPass) {
-    map['development@tayco.llc'] = { user: devUser, pass: devPass };
-  }
-  const projectsUser = process.env.TAYCO_PROJECTS_SMTP_USER?.trim() || 'projects@tayco.llc';
-  const projectsPass = process.env.TAYCO_PROJECTS_SMTP_PASS || '';
-  if (projectsUser && projectsPass) {
-    map['projects@tayco.llc'] = { user: projectsUser, pass: projectsPass };
+  const branchEnvs: Array<[string, string, string]> = [
+    ['general@tayco.llc', 'TAYCO_GENERAL_SMTP_USER', 'TAYCO_GENERAL_SMTP_PASS'],
+    ['info@tayco.llc', 'TAYCO_INFO_SMTP_USER', 'TAYCO_INFO_SMTP_PASS'],
+    ['projects@tayco.llc', 'TAYCO_PROJECTS_SMTP_USER', 'TAYCO_PROJECTS_SMTP_PASS'],
+    ['vendors@tayco.llc', 'TAYCO_VENDORS_SMTP_USER', 'TAYCO_VENDORS_SMTP_PASS'],
+    ['estimating@tayco.llc', 'TAYCO_ESTIMATING_SMTP_USER', 'TAYCO_ESTIMATING_SMTP_PASS'],
+    ['sales@tayco.llc', 'TAYCO_SALES_SMTP_USER', 'TAYCO_SALES_SMTP_PASS'],
+    ['support@tayco.llc', 'TAYCO_SUPPORT_SMTP_USER', 'TAYCO_SUPPORT_SMTP_PASS'],
+    ['development@tayco.llc', 'TAYCO_DEVELOPMENT_SMTP_USER', 'TAYCO_DEVELOPMENT_SMTP_PASS'],
+  ];
+  for (const [addr, userKey, passKey] of branchEnvs) {
+    const user = process.env[userKey]?.trim() || addr;
+    const pass = process.env[passKey] || '';
+    if (user && pass) {
+      map[addr] = { user, pass };
+    }
   }
   return map;
 }
@@ -309,13 +316,13 @@ function buildDefaultChannels(): MailChannelConfig[] {
     ]),
     allowedAddresses: taycoAllowedAddresses,
     senderProfiles: buildSenderProfiles(taycoAllowedAddresses, 'TAYCO', {
-      'info@tayco.llc': { defaultDisplayName: 'TAYCO LLC', roleLabel: 'Corporate Desk' },
+      'general@tayco.llc': { defaultDisplayName: 'TAYCO LLC General', roleLabel: 'Master Hub & Oversight' },
+      'info@tayco.llc': { defaultDisplayName: 'TAYCO LLC', roleLabel: 'Info Desk' },
       'vendors@tayco.llc': { defaultDisplayName: 'TAYCO Vendor Relations', roleLabel: 'Vendors & Subs' },
       'estimating@tayco.llc': { defaultDisplayName: 'TAYCO Estimating', roleLabel: 'Bids & Estimates' },
-      'general@tayco.llc': { defaultDisplayName: 'TAYCO Inquiries', roleLabel: 'General' },
       'sales@tayco.llc': { defaultDisplayName: 'TAYCO Commercial Sales', roleLabel: 'Commercial Sales' },
       'support@tayco.llc': { defaultDisplayName: 'TAYCO Client Support', roleLabel: 'Support' },
-      'projects@tayco.llc': { defaultDisplayName: 'TAYCO Projects', roleLabel: 'Projects & Bids (Isolated)' },
+      'projects@tayco.llc': { defaultDisplayName: 'TAYCO Projects', roleLabel: 'Projects & Bids' },
       'development@tayco.llc': { defaultDisplayName: 'TAYCO Development', roleLabel: 'Dev, Consulting, Insurance & Funding (Isolated)' },
       'randolf@tayco.llc': { defaultDisplayName: 'Randolf Joan — TAYCO', roleLabel: 'Executive Direct' },
       'postmaster@tayco.llc': { defaultDisplayName: 'TAYCO Postmaster', roleLabel: 'Postmaster / DMARC' },
