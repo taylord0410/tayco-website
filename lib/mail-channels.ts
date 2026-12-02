@@ -309,7 +309,7 @@ function buildDefaultChannels(): MailChannelConfig[] {
       'general@tayco.llc': { defaultDisplayName: 'TAYCO Inquiries', roleLabel: 'General' },
       'sales@tayco.llc': { defaultDisplayName: 'TAYCO Commercial Sales', roleLabel: 'Commercial Sales' },
       'support@tayco.llc': { defaultDisplayName: 'TAYCO Client Support', roleLabel: 'Support' },
-      'development@tayco.llc': { defaultDisplayName: 'TAYCO Development', roleLabel: 'Dev & Web Offers (Isolated)' },
+      'development@tayco.llc': { defaultDisplayName: 'TAYCO Development', roleLabel: 'Dev, Consulting, Insurance & Funding (Isolated)' },
       'randolf@tayco.llc': { defaultDisplayName: 'Randolf Joan — TAYCO', roleLabel: 'Executive Direct' },
       'postmaster@tayco.llc': { defaultDisplayName: 'TAYCO Postmaster', roleLabel: 'Postmaster / DMARC' },
     }),

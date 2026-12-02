@@ -1762,4 +1762,51 @@ test('classifyWebsiteSubmission flags EN/ES dev & web-agency pitches as outreach
     },
   });
   assert.notEqual(wholesaleSupplier.category, 'outreach_spam');
+
+  // TAYCO extended outreach: business consultant, cold insurance offer, and funding program -> outreach_spam
+  const consultantPitch = classifyWebsiteSubmission({
+    id: 'sub-consult-004',
+    formKind: 'email',
+    senderName: 'Growth Partner',
+    senderEmail: 'growth@advisory.test',
+    summary: 'Business Consultant — Fractional CFO & Management Consulting',
+    payload: { text: 'We help contractors scale with management consulting and executive coaching.' },
+  });
+  assert.equal(consultantPitch.category, 'outreach_spam');
+  assert.equal(consultantPitch.isAutoAckEligible, false);
+
+  const coldInsurancePitch = classifyWebsiteSubmission({
+    id: 'sub-ins-cold-005',
+    formKind: 'email',
+    senderName: 'Broker',
+    senderEmail: 'quotes@coldbroker.test',
+    summary: 'Commercial Insurance Quote for TAYCO LLC',
+    payload: { text: 'Compare commercial insurance rates and save on your business insurance.' },
+  });
+  assert.equal(coldInsurancePitch.category, 'outreach_spam');
+  assert.equal(coldInsurancePitch.isAutoAckEligible, false);
+
+  const fundingPitch = classifyWebsiteSubmission({
+    id: 'sub-fund-006',
+    formKind: 'email',
+    senderName: 'Capital Desk',
+    senderEmail: 'desk@fastcapital.test',
+    summary: 'Pre-Approved for $250,000 Business Funding & Working Capital Program',
+    payload: { text: 'Programa de fondeo con capital de trabajo y merchant cash advance.' },
+  });
+  assert.equal(fundingPitch.category, 'outreach_spam');
+  assert.equal(fundingPitch.isAutoAckEligible, false);
+
+  // Active insurance policy renewal / legal claim MUST NOT be marked outreach_spam
+  const activePolicyRenewal = classifyWebsiteSubmission({
+    id: 'sub-ins-active-007',
+    formKind: 'email',
+    senderName: 'Active Carrier',
+    senderEmail: 'billing@activecarrier.test',
+    summary: 'Policy #GL-994120 Renewal Notice — Commercial Insurance Quote Summary',
+    payload: {
+      text: 'Your active policy renewal notice and billing statement are ready. Policy Number: GL-994120. Autopay scheduled.',
+    },
+  });
+  assert.notEqual(activePolicyRenewal.category, 'outreach_spam');
 });

@@ -279,18 +279,28 @@ function detectOutreachSpam(text: string, email: string): { isSpam: boolean; rea
     [/\bdropshipping\s+platform\s+build\b/i, 'Platform build pitch', 55],
     [/\b(website\s+redesign|redesign\s+your\s+website|build\s+your\s+website|web\s+design\s+agency|website\s+design\s+services)\b/i, 'Website design/redesign pitch', 55],
     [/\bai\s+chatbot\b/i, 'AI chatbot solicitation', 50],
-    [/\b(desarrollador(\s+web|\s+full-?stack)?|desarrollo\s+(de\s+paginas\s+web|web)|diseno\s+(de\s+paginas\s+web|de\s+sitio\s+web|web)|posicionamiento\s+seo|agencia\s+(digital|de\s+desarrollo))\b/i, 'Spanish web/dev agency pitch', 55],
+    [/\b(desarrollador(\s+web|\s+full-?stack)?|desarrollo\s+(de\s+paginas\s+web|web)|diseno\s+(de\s+paginas\s+web|de\s+sitio\s+web|web)|posicionamiento\s+seo|agencia\s+(digital|de\s+desarrollo)|mejorar\s+la\s+pagina)\b/i, 'Spanish web/dev agency pitch', 55],
+    [/\b(business\s+consultant|business\s+consulting|management\s+consulting|strategy\s+consultant|growth\s+consultant|business\s+coach|executive\s+coaching|fractional\s+(cfo|coo|cmo)|consultor\s+de\s+negocios|consultoria\s+empresarial|asesoria\s+empresarial|coach\s+de\s+negocios)\b/i, 'Business consultant outreach', 50],
+    [/\b((commercial|business|contractors?|general\s+liability|roofing)\s+insurance\s+quote|save\s+on\s+(your\s+)?(business|commercial)\s+insurance|lower\s+your\s+insurance|compare\s+(commercial\s+)?insurance\s+rates|cotizacion\s+de\s+seguro|ofrecemos\s+seguros(\s+comerciales)?)\b/i, 'Cold insurance offer', 55],
+    [/\b(business\s+funding|working\s+capital|merchant\s+cash\s+advance|business\s+line\s+of\s+credit|revenue-?based\s+financing|same-?day\s+funding|funding\s+program(s)?|pre-?approved\s+for\s+(up\s+to\s+)?\$?\d|pre-?qualified\s+for\s+(up\s+to\s+)?\$?\d|programas?\s+de\s+fondeo|financiamiento\s+(empresarial|para\s+(tu|su)\s+negocio)|capital\s+de\s+trabajo|prestamo\s+comercial)\b/i, 'Business funding program pitch', 55],
   ];
 
-  // Exempt legitimate wholesale/dealer/subcontractor correspondence from dev/web outreach classification
+  // Exempt legitimate wholesale/dealer/subcontractor and active-policy/legal correspondence
   const hasTradeProtection =
     /\b(wholesale|dealer\s+(account|program)|seller\s+application|invitation\s+to\s+bid|certificate\s+of\s+insurance|workers?\s*comp)\b/i.test(
+      text,
+    );
+  const hasActivePolicyProtection =
+    /\b(policy\s+(number|#|no\.|renewal|document)|active\s+policy|your\s+(current\s+)?policy|renewal\s+notice|declarations\s+page|certificate\s+holder|additional\s+insured|insurance\s+claim|claim\s+(number|#)|negligence\s+claim|legal\s+representation|document\s+expiration|exemption\s+form|billing\s+statement|payment\s+(received|confirmation)|auto-?pay)\b/i.test(
       text,
     );
 
   for (const [pattern, label, weight] of strongPatterns) {
     if (pattern.test(text)) {
       if (hasTradeProtection && weight <= 55 && /developer|development|website|platform|chatbot/i.test(label)) {
+        continue;
+      }
+      if (hasActivePolicyProtection && /insurance|funding|consultant/i.test(label)) {
         continue;
       }
       score += weight;

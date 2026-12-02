@@ -1063,4 +1063,19 @@ test('development@tayco.llc and development@taysupply.com isolated dev-outreach 
   assert.match(hubWithDev, /^require \["fileinto", "imap4flags", "body"\];/);
   assert.ok(hubWithDev.includes('redirect "development@taysupply.com";'));
   assert.ok(hubWithDev.endsWith('keep;\n'));
+
+  // 3. TAYCO extended filter covers business consultants, cold insurance offers, funding programs AND exempts active policies
+  const taycoBlock = buildDevOutreachFilterSieveBlock('development@tayco.llc');
+  assert.match(taycoBlock, /"business consultant"/);
+  assert.match(taycoBlock, /"commercial insurance quote"/);
+  assert.match(taycoBlock, /"business funding"/);
+  assert.match(taycoBlock, /"programa de fondeo"/);
+  assert.match(taycoBlock, /"policy number"/);
+  assert.match(taycoBlock, /"active policy"/);
+  assert.match(taycoBlock, /"renewal notice"/);
+  assert.match(taycoBlock, /"negligence claim"/);
+  assert.match(taycoBlock, /not body :text :contains \[/);
+  assert.match(taycoBlock, /redirect "development@tayco\.llc";\n  stop;/);
+  // TaySupply block stays scoped to dev/web without TAYCO-only categories
+  assert.equal(block.includes('"business funding"'), false);
 });

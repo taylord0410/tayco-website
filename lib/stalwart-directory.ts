@@ -68,6 +68,8 @@ export const DEV_OUTREACH_SUBJECT_TERMS = [
   'custom website',
   'redesign your website',
   'build your website',
+  'mejorar la página',
+  'mejorar la pagina',
   'seo services',
   'seo audit',
   'seo agency',
@@ -137,6 +139,227 @@ export const DEV_OUTREACH_BODY_TERMS = [
   'diseno de sitio web',
   'posicionamiento seo',
   'agencia de desarrollo',
+  'mejorar la página',
+  'mejorar la pagina',
+] as const;
+
+export const TAYCO_ACTIVE_POLICY_EXEMPT_HEADER_TERMS = [
+  'policy number',
+  'policy #',
+  'policy no.',
+  'your policy',
+  'active policy',
+  'policy renewal',
+  'renewal notice',
+  'policy document',
+  'declarations page',
+  'certificate holder',
+  'additional insured',
+  'insurance claim',
+  'claim number',
+  'claim #',
+  'claims department',
+  'negligence claim',
+  'legal representation',
+  'document expiration',
+  'exemption form',
+  'endorsement',
+  'billing statement',
+  'payment received',
+  'payment confirmation',
+  'autopay',
+  'auto-pay',
+  'w-9',
+  'w9',
+  'procurement',
+] as const;
+
+export const TAYCO_ACTIVE_POLICY_EXEMPT_BODY_TERMS = [
+  'policy number',
+  'policy #',
+  'policy no.',
+  'active policy',
+  'your current policy',
+  'certificate holder',
+  'additional insured',
+  'declarations page',
+  'claim number',
+  'billing statement',
+  'payment confirmation',
+  'autopay',
+  'expiration date',
+  'workers compensation insurance or exemption',
+] as const;
+
+export const TAYCO_EXTENDED_OUTREACH_SUBJECT_TERMS = [
+  // Business consultants / coaching / advisory
+  'business consultant',
+  'business consulting',
+  'management consulting',
+  'strategy consultant',
+  'growth consultant',
+  'business advisor',
+  'business advisory',
+  'business coach',
+  'executive coaching',
+  'fractional cfo',
+  'fractional coo',
+  'fractional cmo',
+  'scale your business',
+  'grow your business',
+  'scaling your business',
+  'business growth strategy',
+  'consulting services',
+  'consultor de negocios',
+  'consultoría empresarial',
+  'consultoria empresarial',
+  'asesoría empresarial',
+  'asesoria empresarial',
+  'coach de negocios',
+  'crecer tu negocio',
+  'escalar tu negocio',
+  // Cold insurance offers (non-active)
+  'business insurance quote',
+  'commercial insurance quote',
+  'contractors insurance quote',
+  'contractor insurance',
+  'general liability quote',
+  'insurance quote for',
+  'save on business insurance',
+  'save on commercial insurance',
+  'lower your insurance',
+  'compare insurance rates',
+  'insurance rates for',
+  'insurance options for',
+  'insurance coverage options',
+  'switch your business insurance',
+  'quote your insurance',
+  'roofing insurance',
+  'builders risk quote',
+  'seguro comercial',
+  'seguros comerciales',
+  'seguro para contratistas',
+  'seguro de responsabilidad civil',
+  'cotización de seguro',
+  'cotizacion de seguro',
+  'ofrecemos seguros',
+  // Business funding / lending programs
+  'business funding',
+  'working capital',
+  'merchant cash advance',
+  'business line of credit',
+  'business loan',
+  'sba loan',
+  'equipment financing',
+  'revenue-based financing',
+  'revenue based financing',
+  'fast funding',
+  'same-day funding',
+  'same day funding',
+  'funding options',
+  'funding program',
+  'funding programs',
+  'capital for your business',
+  'pre-approved for',
+  'preapproved for',
+  'pre-qualified for',
+  'prequalified for',
+  'you qualify for',
+  'unlocked funding',
+  'credit line for',
+  'erc refund',
+  'employee retention credit',
+  'programa de fondeo',
+  'programas de fondeo',
+  'financiamiento empresarial',
+  'financiamiento para tu negocio',
+  'capital de trabajo',
+  'línea de crédito empresarial',
+  'linea de credito empresarial',
+  'préstamo comercial',
+  'prestamo comercial',
+  'préstamo para negocio',
+  'prestamo para negocio',
+] as const;
+
+export const TAYCO_EXTENDED_OUTREACH_BODY_TERMS = [
+  // Business consultants
+  'business consultant',
+  'business consulting services',
+  'management consulting',
+  'business advisory services',
+  'business coaching',
+  'executive coaching',
+  'fractional cfo',
+  'fractional coo',
+  'help you scale your business',
+  'grow your business',
+  'book a discovery call',
+  'schedule a discovery call',
+  'free strategy session',
+  'free consultation call',
+  'consultor de negocios',
+  'consultoría de negocios',
+  'consultoria de negocios',
+  'consultoría empresarial',
+  'consultoria empresarial',
+  'asesoría de negocios',
+  'asesoria de negocios',
+  'sesión estratégica gratuita',
+  'sesion estrategica gratuita',
+  // Cold insurance offers
+  'commercial insurance quote',
+  'business insurance quote',
+  'contractors insurance',
+  'quote your business insurance',
+  'quote your commercial insurance',
+  'save on your business insurance',
+  'lower your insurance premiums',
+  'compare commercial insurance',
+  'shop your insurance',
+  'free insurance quote',
+  'no-obligation insurance quote',
+  'general liability insurance quote',
+  'workers comp quote',
+  'commercial auto insurance quote',
+  'roofing contractors insurance',
+  'cotización de seguro comercial',
+  'cotizacion de seguro comercial',
+  'ofrecemos seguros comerciales',
+  'ahorra en tu seguro',
+  'cotizar tu seguro',
+  // Funding programs
+  'business funding',
+  'working capital',
+  'merchant cash advance',
+  'business line of credit',
+  'business loan',
+  'sba loan',
+  'revenue-based financing',
+  'revenue based financing',
+  'equipment financing',
+  'funding options for your business',
+  'funding program',
+  'pre-approved for up to',
+  'preapproved for up to',
+  'pre-qualified for up to',
+  'prequalified for up to',
+  'qualify for up to',
+  'get funded in 24',
+  'funded within 24',
+  'same-day funding',
+  'fast business capital',
+  'unsecured business',
+  'business cash advance',
+  'programa de fondeo',
+  'programas de fondeo',
+  'financiamiento para su negocio',
+  'financiamiento para tu negocio',
+  'capital de trabajo',
+  'línea de crédito para',
+  'linea de credito para',
+  'préstamo comercial',
+  'prestamo comercial',
 ] as const;
 
 const DEFAULT_ADMIN_ACCOUNT_ID = 'd333333';
@@ -488,19 +711,43 @@ function normalizeSieveAddresses(addresses: string[]): string[] {
 
 export interface SieveDevRoutingOptions {
   devRoutingEmail?: string;
+  includeTaycoExtended?: boolean;
 }
 
-export function buildDevOutreachFilterSieveBlock(targetEmail: string): string {
+export function buildDevOutreachFilterSieveBlock(
+  targetEmail: string,
+  options?: { includeTaycoExtended?: boolean },
+): string {
   const cleanTarget = sanitizeSieveAddress(targetEmail);
-  const exemptList = DEV_OUTREACH_EXEMPT_HEADER_TERMS.map((t) => `    "${t}"`).join(',\n');
-  const subjectList = DEV_OUTREACH_SUBJECT_TERMS.map((t) => `      "${t}"`).join(',\n');
-  const bodyList = DEV_OUTREACH_BODY_TERMS.map((t) => `      "${t}"`).join(',\n');
-  return [
+  const extended =
+    options?.includeTaycoExtended ?? cleanTarget.endsWith('@tayco.llc');
+  const exemptHeaders: readonly string[] = extended
+    ? [...DEV_OUTREACH_EXEMPT_HEADER_TERMS, ...TAYCO_ACTIVE_POLICY_EXEMPT_HEADER_TERMS]
+    : DEV_OUTREACH_EXEMPT_HEADER_TERMS;
+  const subjectTerms: readonly string[] = extended
+    ? [...DEV_OUTREACH_SUBJECT_TERMS, ...TAYCO_EXTENDED_OUTREACH_SUBJECT_TERMS]
+    : DEV_OUTREACH_SUBJECT_TERMS;
+  const bodyTerms: readonly string[] = extended
+    ? [...DEV_OUTREACH_BODY_TERMS, ...TAYCO_EXTENDED_OUTREACH_BODY_TERMS]
+    : DEV_OUTREACH_BODY_TERMS;
+
+  const exemptList = exemptHeaders.map((t) => `    "${t}"`).join(',\n');
+  const subjectList = subjectTerms.map((t) => `      "${t}"`).join(',\n');
+  const bodyList = bodyTerms.map((t) => `      "${t}"`).join(',\n');
+  const lines = [
     'if allof (',
     '  not address :domain :is "from" ["tayco.llc", "taysupply.com"],',
     '  not header :contains ["Subject", "From"] [',
     exemptList,
     '  ],',
+  ];
+  if (extended) {
+    const exemptBodyList = TAYCO_ACTIVE_POLICY_EXEMPT_BODY_TERMS.map((t) => `    "${t}"`).join(
+      ',\n',
+    );
+    lines.push('  not body :text :contains [', exemptBodyList, '  ],');
+  }
+  lines.push(
     '  anyof (',
     '    header :contains "Subject" [',
     subjectList,
@@ -513,7 +760,8 @@ export function buildDevOutreachFilterSieveBlock(targetEmail: string): string {
     `  redirect "${cleanTarget}";`,
     '  stop;',
     '}',
-  ].join('\n');
+  );
+  return lines.join('\n');
 }
 
 export function buildOversightSieveScript(
@@ -547,7 +795,11 @@ export function buildOversightSieveScript(
     );
   }
   if (cleanDevTarget) {
-    lines.push(buildDevOutreachFilterSieveBlock(cleanDevTarget));
+    lines.push(
+      buildDevOutreachFilterSieveBlock(cleanDevTarget, {
+        includeTaycoExtended: options?.includeTaycoExtended,
+      }),
+    );
   }
   lines.push(`redirect :copy "${cleanOversight}";`, 'keep;', '');
   return lines.join('\n');
@@ -589,7 +841,11 @@ export function buildOversightSentRoutingSieveScript(
     );
   }
   if (cleanDevTarget) {
-    lines.push(buildDevOutreachFilterSieveBlock(cleanDevTarget));
+    lines.push(
+      buildDevOutreachFilterSieveBlock(cleanDevTarget, {
+        includeTaycoExtended: options?.includeTaycoExtended,
+      }),
+    );
   }
   lines.push('keep;', '');
   return lines.join('\n');
