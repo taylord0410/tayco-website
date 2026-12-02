@@ -17,8 +17,10 @@ import { resetAdminMailRateLimitForTests } from '../lib/mail-rate-limit';
 import { sendAdminComposeEmail, sendAdminSubmissionReply } from '../lib/notifications';
 import {
   appendSentEmailToStalwart,
+  buildDevOutreachFilterSieveBlock,
   buildOversightSentRoutingSieveScript,
   buildOversightSieveScript,
+  ISOLATED_NON_OVERSIGHT_DEPARTMENTS,
   issueDepartmentAccess,
   listDepartmentMailboxes,
   OVERSIGHT_SCRIPT_NAME,
@@ -1014,4 +1016,51 @@ test('appendSentEmailToStalwart imports portal-sent RFC5322 mail into sender & h
     channelHubEmail: 'info@taysupply.com',
     rawRfc5322: mockRawMessage,
   });
+});
+
+test('development@tayco.llc and development@taysupply.com isolated dev-outreach routing parity', () => {
+  assert.equal(ISOLATED_NON_OVERSIGHT_DEPARTMENTS.has('development'), true);
+
+  // 1. Both brands expose isolated development@ profiles in mail-channels
+  const tayco = getMailChannelById('tayco');
+  const taysupply = getMailChannelById('taysupply');
+  assert.ok(tayco?.allowedAddresses.includes('development@tayco.llc'));
+  assert.ok(taysupply?.allowedAddresses.includes('development@taysupply.com'));
+  assert.equal(
+    tayco?.senderProfiles.find((p) => p.email === 'development@tayco.llc')?.defaultDisplayName,
+    'TAYCO Development',
+  );
+  assert.equal(
+    taysupply?.senderProfiles.find((p) => p.email === 'development@taysupply.com')?.defaultDisplayName,
+    'TaySupply Development',
+  );
+
+  // 2. Sieve dev-outreach block diverts EN/ES dev & web offers before oversight copy and exempts internal + trade mail
+  const block = buildDevOutreachFilterSieveBlock('development@taysupply.com');
+  assert.match(block, /not address :domain :is "from" \["tayco\.llc", "taysupply\.com"\]/);
+  assert.match(block, /"wholesale"/);
+  assert.match(block, /"dealer account"/);
+  assert.match(block, /"full-stack developer"/);
+  assert.match(block, /"dropshipping platform"/);
+  assert.match(block, /"desarrollador"/);
+  assert.match(block, /redirect "development@taysupply\.com";\n  stop;/);
+
+  const deptWithDev = buildOversightSieveScript(
+    'info@taysupply.com',
+    ['vendors@taysupply.com'],
+    { devRoutingEmail: 'development@taysupply.com' },
+  );
+  assert.match(deptWithDev, /^require \["copy", "body"\];/);
+  const devIdx = deptWithDev.indexOf('redirect "development@taysupply.com";');
+  const oversightCopyIdx = deptWithDev.lastIndexOf('redirect :copy "info@taysupply.com";');
+  assert.ok(devIdx > 0 && oversightCopyIdx > devIdx, 'dev redirect must run BEFORE oversight copy');
+
+  const hubWithDev = buildOversightSentRoutingSieveScript(
+    'info@taysupply.com',
+    ['vendors@taysupply.com'],
+    { devRoutingEmail: 'development@taysupply.com' },
+  );
+  assert.match(hubWithDev, /^require \["fileinto", "imap4flags", "body"\];/);
+  assert.ok(hubWithDev.includes('redirect "development@taysupply.com";'));
+  assert.ok(hubWithDev.endsWith('keep;\n'));
 });

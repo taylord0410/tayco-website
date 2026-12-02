@@ -84,6 +84,27 @@ function buildTaySupplyAddressSmtpCredentials(): Record<string, AddressSmtpCrede
   if (vendorsUser && vendorsPass) {
     map['vendors@taysupply.com'] = { user: vendorsUser, pass: vendorsPass };
   }
+  const devUser = process.env.TAYSUPPLY_DEVELOPMENT_SMTP_USER?.trim() || 'development@taysupply.com';
+  const devPass = process.env.TAYSUPPLY_DEVELOPMENT_SMTP_PASS || '';
+  if (devUser && devPass) {
+    map['development@taysupply.com'] = { user: devUser, pass: devPass };
+  }
+  return map;
+}
+
+function buildTaycoAddressSmtpCredentials(): Record<string, AddressSmtpCredential> {
+  const map: Record<string, AddressSmtpCredential> = {};
+  const fromJson = parseAddressSmtpJson(process.env.TAYCO_ADDRESS_SMTP_JSON);
+  for (const [addr, cred] of Object.entries(fromJson)) {
+    if (addr.endsWith('@tayco.llc')) {
+      map[addr] = cred;
+    }
+  }
+  const devUser = process.env.TAYCO_DEVELOPMENT_SMTP_USER?.trim() || 'development@tayco.llc';
+  const devPass = process.env.TAYCO_DEVELOPMENT_SMTP_PASS || '';
+  if (devUser && devPass) {
+    map['development@tayco.llc'] = { user: devUser, pass: devPass };
+  }
   return map;
 }
 
@@ -259,6 +280,7 @@ function buildDefaultChannels(): MailChannelConfig[] {
     'general@tayco.llc',
     'sales@tayco.llc',
     'support@tayco.llc',
+    'development@tayco.llc',
     'randolf@tayco.llc',
     'postmaster@tayco.llc',
   ]);
@@ -287,6 +309,7 @@ function buildDefaultChannels(): MailChannelConfig[] {
       'general@tayco.llc': { defaultDisplayName: 'TAYCO Inquiries', roleLabel: 'General' },
       'sales@tayco.llc': { defaultDisplayName: 'TAYCO Commercial Sales', roleLabel: 'Commercial Sales' },
       'support@tayco.llc': { defaultDisplayName: 'TAYCO Client Support', roleLabel: 'Support' },
+      'development@tayco.llc': { defaultDisplayName: 'TAYCO Development', roleLabel: 'Dev & Web Offers (Isolated)' },
       'randolf@tayco.llc': { defaultDisplayName: 'Randolf Joan — TAYCO', roleLabel: 'Executive Direct' },
       'postmaster@tayco.llc': { defaultDisplayName: 'TAYCO Postmaster', roleLabel: 'Postmaster / DMARC' },
     }),
@@ -296,6 +319,7 @@ function buildDefaultChannels(): MailChannelConfig[] {
     theme: MAIL_CHANNEL_THEMES.amber,
     smtpUser: taycoSmtpUser,
     smtpPass: taycoSmtpPass,
+    addressSmtpCredentials: buildTaycoAddressSmtpCredentials(),
     smtpAuthConfigured: Boolean(taycoSmtpUser && taycoSmtpPass),
   };
 
@@ -312,6 +336,7 @@ function buildDefaultChannels(): MailChannelConfig[] {
     'shipping@taysupply.com',
     'support@taysupply.com',
     'general@taysupply.com',
+    'development@taysupply.com',
     'randolf@taysupply.com',
     'postmaster@taysupply.com',
     'noreply@taysupply.com',
@@ -338,6 +363,7 @@ function buildDefaultChannels(): MailChannelConfig[] {
       'shipping@taysupply.com': { defaultDisplayName: 'TaySupply Shipping', roleLabel: 'Logistics & Delivery' },
       'support@taysupply.com': { defaultDisplayName: 'TaySupply Support', roleLabel: 'Customer Support' },
       'general@taysupply.com': { defaultDisplayName: 'TaySupply General', roleLabel: 'General Inquiries' },
+      'development@taysupply.com': { defaultDisplayName: 'TaySupply Development', roleLabel: 'Dev & Web Offers (Isolated)' },
       'randolf@taysupply.com': { defaultDisplayName: 'Randolf Joan — TaySupply', roleLabel: 'Executive Direct' },
       'postmaster@taysupply.com': { defaultDisplayName: 'TaySupply Postmaster', roleLabel: 'Postmaster / DMARC' },
       'noreply@taysupply.com': { defaultDisplayName: 'TaySupply Notifications', roleLabel: 'Automated / Verification' },

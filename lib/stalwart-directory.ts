@@ -16,8 +16,128 @@ export const RESERVED_NON_PROMOTABLE_LOCALS = new Set([
 ]);
 
 export const PROTECTED_CREDENTIAL_SLOTS = new Set(['a', '0']);
+export const ISOLATED_NON_OVERSIGHT_DEPARTMENTS = new Set(['development']);
 export const OVERSIGHT_SCRIPT_NAME = 'copy-to-info-oversight';
 export const OVERSIGHT_SENT_ROUTING_SCRIPT_NAME = 'file-department-sent';
+
+export const DEV_OUTREACH_EXEMPT_HEADER_TERMS = [
+  'wholesale',
+  'dealer account',
+  'dealer program',
+  'seller application',
+  'distributor',
+  'invitation to bid',
+  'subcontractor',
+  'certificate of insurance',
+  'workers comp',
+  'price and inventory',
+  'invoice order',
+  'new customer',
+  'dmarc',
+] as const;
+
+export const DEV_OUTREACH_SUBJECT_TERMS = [
+  'full-stack developer',
+  'fullstack developer',
+  'full stack developer',
+  'web developer',
+  'software developer',
+  'senior developer',
+  'frontend developer',
+  'front-end developer',
+  'backend developer',
+  'back-end developer',
+  'mobile app developer',
+  'react developer',
+  'next.js developer',
+  'nextjs developer',
+  'shopify developer',
+  'wordpress developer',
+  'hire a developer',
+  'dedicated developer',
+  'web development',
+  'website development',
+  'software development',
+  'app development',
+  'platform development',
+  'platform build',
+  'dropshipping platform',
+  'website design',
+  'web design',
+  'website redesign',
+  'custom website',
+  'redesign your website',
+  'build your website',
+  'seo services',
+  'seo audit',
+  'seo agency',
+  'seo proposal',
+  'first page of google',
+  'google rankings',
+  'backlinks',
+  'guest post',
+  'link building',
+  'digital marketing agency',
+  'ai chatbot',
+  'desarrollador',
+  'desarrollo web',
+  'diseño web',
+  'diseno web',
+  'página web',
+  'pagina web',
+  'sitio web',
+  'posicionamiento seo',
+  'agencia digital',
+  'aplicación móvil',
+  'aplicacion movil',
+] as const;
+
+export const DEV_OUTREACH_BODY_TERMS = [
+  'full-stack developer',
+  'fullstack developer',
+  'full stack developer',
+  'web developer',
+  'software developer',
+  'mobile app developer',
+  'hire a developer',
+  'dedicated developer',
+  'offshore development',
+  'web development services',
+  'website development services',
+  'software development services',
+  'custom web development',
+  'e-commerce platform development',
+  'ecommerce platform development',
+  'dropshipping platform build',
+  'b2b platform with automated dropshipping',
+  'build tay supply',
+  'build your website',
+  'redesign your website',
+  'website redesign',
+  'website design services',
+  'web design agency',
+  'we noticed your website',
+  'seo services',
+  'seo audit',
+  'free seo',
+  'first page of google',
+  'google rankings',
+  'guest posting',
+  'link building',
+  'backlinks',
+  'digital marketing agency',
+  'ai chatbot',
+  'desarrollador full-stack',
+  'desarrollador web',
+  'desarrollo de páginas web',
+  'desarrollo de paginas web',
+  'diseño de páginas web',
+  'diseno de paginas web',
+  'diseño de sitio web',
+  'diseno de sitio web',
+  'posicionamiento seo',
+  'agencia de desarrollo',
+] as const;
 
 const DEFAULT_ADMIN_ACCOUNT_ID = 'd333333';
 const DEFAULT_MAIL_HOST = 'mail.tayco.llc';
@@ -366,14 +486,49 @@ function normalizeSieveAddresses(addresses: string[]): string[] {
   return out;
 }
 
+export interface SieveDevRoutingOptions {
+  devRoutingEmail?: string;
+}
+
+export function buildDevOutreachFilterSieveBlock(targetEmail: string): string {
+  const cleanTarget = sanitizeSieveAddress(targetEmail);
+  const exemptList = DEV_OUTREACH_EXEMPT_HEADER_TERMS.map((t) => `    "${t}"`).join(',\n');
+  const subjectList = DEV_OUTREACH_SUBJECT_TERMS.map((t) => `      "${t}"`).join(',\n');
+  const bodyList = DEV_OUTREACH_BODY_TERMS.map((t) => `      "${t}"`).join(',\n');
+  return [
+    'if allof (',
+    '  not address :domain :is "from" ["tayco.llc", "taysupply.com"],',
+    '  not header :contains ["Subject", "From"] [',
+    exemptList,
+    '  ],',
+    '  anyof (',
+    '    header :contains "Subject" [',
+    subjectList,
+    '    ],',
+    '    body :text :contains [',
+    bodyList,
+    '    ]',
+    '  )',
+    ') {',
+    `  redirect "${cleanTarget}";`,
+    '  stop;',
+    '}',
+  ].join('\n');
+}
+
 export function buildOversightSieveScript(
   oversightEmail: string,
   departmentSenderAddresses: string[] = [],
+  options?: SieveDevRoutingOptions,
 ): string {
   const cleanOversight = sanitizeSieveAddress(oversightEmail);
   const cleanSenders = normalizeSieveAddresses(departmentSenderAddresses);
+  const cleanDevTarget = options?.devRoutingEmail
+    ? sanitizeSieveAddress(options.devRoutingEmail)
+    : '';
+  const requires = cleanDevTarget ? ['"copy"', '"body"'] : ['"copy"'];
   const lines = [
-    'require ["copy"];',
+    `require [${requires.join(', ')}];`,
     `if address :is "from" "${cleanOversight}" {`,
     '  keep;',
     '  stop;',
@@ -391,6 +546,9 @@ export function buildOversightSieveScript(
       '}',
     );
   }
+  if (cleanDevTarget) {
+    lines.push(buildDevOutreachFilterSieveBlock(cleanDevTarget));
+  }
   lines.push(`redirect :copy "${cleanOversight}";`, 'keep;', '');
   return lines.join('\n');
 }
@@ -398,27 +556,43 @@ export function buildOversightSieveScript(
 export function buildOversightSentRoutingSieveScript(
   oversightEmail: string,
   departmentSenderAddresses: string[],
+  options?: SieveDevRoutingOptions,
 ): string {
   const cleanOversight = sanitizeSieveAddress(oversightEmail);
   const cleanSenders = normalizeSieveAddresses(departmentSenderAddresses);
-  if (cleanSenders.length === 0) {
+  const cleanDevTarget = options?.devRoutingEmail
+    ? sanitizeSieveAddress(options.devRoutingEmail)
+    : '';
+  if (cleanSenders.length === 0 && !cleanDevTarget) {
     return 'keep;\n';
   }
-  const senderList = cleanSenders.map((addr) => `    "${addr}"`).join(',\n');
-  return [
-    'require ["fileinto", "imap4flags"];',
-    'if allof (',
-    '  address :is "from" [',
-    senderList,
-    '  ],',
-    `  not address :is "to" "${cleanOversight}"`,
-    ') {',
-    '  fileinto :flags ["\\\\Seen"] "Sent Items";',
-    '  stop;',
-    '}',
-    'keep;',
-    '',
-  ].join('\n');
+  const requires: string[] = [];
+  if (cleanSenders.length > 0) {
+    requires.push('"fileinto"', '"imap4flags"');
+  }
+  if (cleanDevTarget) {
+    requires.push('"body"');
+  }
+  const lines = [`require [${requires.join(', ')}];`];
+  if (cleanSenders.length > 0) {
+    const senderList = cleanSenders.map((addr) => `    "${addr}"`).join(',\n');
+    lines.push(
+      'if allof (',
+      '  address :is "from" [',
+      senderList,
+      '  ],',
+      `  not address :is "to" "${cleanOversight}"`,
+      ') {',
+      '  fileinto :flags ["\\\\Seen"] "Sent Items";',
+      '  stop;',
+      '}',
+    );
+  }
+  if (cleanDevTarget) {
+    lines.push(buildDevOutreachFilterSieveBlock(cleanDevTarget));
+  }
+  lines.push('keep;', '');
+  return lines.join('\n');
 }
 
 function reindexAliases(aliases: RawStalwartAlias[]): Record<string, RawStalwartAlias> {
@@ -1382,7 +1556,6 @@ export async function promoteAliasToDepartment(
                 credentials: {
                   '0': {
                     '@type': 'Password',
-                    credentialId: 'a',
                     secret: internalServiceSecret,
                   },
                 },
@@ -1423,7 +1596,13 @@ export async function promoteAliasToDepartment(
   }
 
   // 3) Upload, validate, and activate Sieve :copy oversight script on the new department account
-  const sieveScript = buildOversightSieveScript(oversight.email, [target.email]);
+  //    (with automatic dev/web outreach isolation unless this department IS the isolated development mailbox)
+  const devRoutingEmail = ISOLATED_NON_OVERSIGHT_DEPARTMENTS.has(target.localPart)
+    ? undefined
+    : `development@${target.domain}`;
+  const sieveScript = buildOversightSieveScript(oversight.email, [target.email], {
+    devRoutingEmail,
+  });
   const sieveBlobId = await uploadJmapBlob(cfg, newAccountId, 'application/sieve', sieveScript);
   const valRes = await callJmap(
     cfg,

@@ -1726,3 +1726,40 @@ test('POST /api/admin/outbound-email syncs Sent Items across channels, deduplica
     }
   }
 });
+
+test('classifyWebsiteSubmission flags EN/ES dev & web-agency pitches as outreach_spam without false-positiving wholesale suppliers', () => {
+  const fullStackPitch = classifyWebsiteSubmission({
+    id: 'sub-dev-001',
+    formKind: 'email',
+    senderName: 'Nawab',
+    senderEmail: 'nawabhusen.s@biztechcs.com',
+    summary: 'Senior Full-Stack Developer – International B2B E-Commerce Platform Development',
+    payload: {
+      text: 'We can provide a dedicated developer to handle your dropshipping platform build.',
+    },
+  });
+  assert.equal(fullStackPitch.category, 'outreach_spam');
+  assert.equal(fullStackPitch.isAutoAckEligible, false);
+
+  const spanishWebPitch = classifyWebsiteSubmission({
+    id: 'sub-dev-002',
+    formKind: 'contact',
+    senderName: 'Agencia Web',
+    senderEmail: 'ventas@agenciaweb.test',
+    summary: 'Ofrecemos diseño de páginas web, desarrollador web y posicionamiento SEO para su empresa.',
+  });
+  assert.equal(spanishWebPitch.category, 'outreach_spam');
+  assert.equal(spanishWebPitch.isAutoAckEligible, false);
+
+  const wholesaleSupplier = classifyWebsiteSubmission({
+    id: 'sub-wholesale-003',
+    formKind: 'email',
+    senderName: 'Ariane',
+    senderEmail: 'ariane@apollotools.com',
+    summary: 'RE: Wholesale Contact Form — Dealer Account Application',
+    payload: {
+      text: 'Do you sell on Amazon or Shopify? Please review our wholesale dealer program terms.',
+    },
+  });
+  assert.notEqual(wholesaleSupplier.category, 'outreach_spam');
+});

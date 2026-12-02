@@ -273,10 +273,26 @@ function detectOutreachSpam(text: string, email: string): { isSpam: boolean; rea
     [/\b(ppc|google\s+ads|social\s+media)\s+(management|agency|marketing)\b/i, 'Ad agency solicitation', 50],
     [/\bdomain\s+authority\b/i, 'SEO metric pitch', 50],
     [/\b(cold\s+outreach|outreach\s+campaign)\b/i, 'Cold outreach', 50],
+    [/\b(full-?stack|full\s+stack|web|software|senior|mobile\s+app|react|next\.?js|shopify|wordpress)\s+developer\b/i, 'Developer solicitation', 55],
+    [/\b(hire\s+a|dedicated)\s+developer\b/i, 'Developer hiring pitch', 55],
+    [/\b(web|website|software|app|e-?commerce\s+platform)\s+development\b/i, 'Web/software development pitch', 50],
+    [/\bdropshipping\s+platform\s+build\b/i, 'Platform build pitch', 55],
+    [/\b(website\s+redesign|redesign\s+your\s+website|build\s+your\s+website|web\s+design\s+agency|website\s+design\s+services)\b/i, 'Website design/redesign pitch', 55],
+    [/\bai\s+chatbot\b/i, 'AI chatbot solicitation', 50],
+    [/\b(desarrollador(\s+web|\s+full-?stack)?|desarrollo\s+(de\s+paginas\s+web|web)|diseno\s+(de\s+paginas\s+web|de\s+sitio\s+web|web)|posicionamiento\s+seo|agencia\s+(digital|de\s+desarrollo))\b/i, 'Spanish web/dev agency pitch', 55],
   ];
+
+  // Exempt legitimate wholesale/dealer/subcontractor correspondence from dev/web outreach classification
+  const hasTradeProtection =
+    /\b(wholesale|dealer\s+(account|program)|seller\s+application|invitation\s+to\s+bid|certificate\s+of\s+insurance|workers?\s*comp)\b/i.test(
+      text,
+    );
 
   for (const [pattern, label, weight] of strongPatterns) {
     if (pattern.test(text)) {
+      if (hasTradeProtection && weight <= 55 && /developer|development|website|platform|chatbot/i.test(label)) {
+        continue;
+      }
       score += weight;
       addReason(reasons, label);
     }
