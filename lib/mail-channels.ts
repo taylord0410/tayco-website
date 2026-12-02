@@ -105,6 +105,11 @@ function buildTaycoAddressSmtpCredentials(): Record<string, AddressSmtpCredentia
   if (devUser && devPass) {
     map['development@tayco.llc'] = { user: devUser, pass: devPass };
   }
+  const projectsUser = process.env.TAYCO_PROJECTS_SMTP_USER?.trim() || 'projects@tayco.llc';
+  const projectsPass = process.env.TAYCO_PROJECTS_SMTP_PASS || '';
+  if (projectsUser && projectsPass) {
+    map['projects@tayco.llc'] = { user: projectsUser, pass: projectsPass };
+  }
   return map;
 }
 
@@ -280,6 +285,7 @@ function buildDefaultChannels(): MailChannelConfig[] {
     'general@tayco.llc',
     'sales@tayco.llc',
     'support@tayco.llc',
+    'projects@tayco.llc',
     'development@tayco.llc',
     'randolf@tayco.llc',
     'postmaster@tayco.llc',
@@ -309,6 +315,7 @@ function buildDefaultChannels(): MailChannelConfig[] {
       'general@tayco.llc': { defaultDisplayName: 'TAYCO Inquiries', roleLabel: 'General' },
       'sales@tayco.llc': { defaultDisplayName: 'TAYCO Commercial Sales', roleLabel: 'Commercial Sales' },
       'support@tayco.llc': { defaultDisplayName: 'TAYCO Client Support', roleLabel: 'Support' },
+      'projects@tayco.llc': { defaultDisplayName: 'TAYCO Projects', roleLabel: 'Projects & Bids (Isolated)' },
       'development@tayco.llc': { defaultDisplayName: 'TAYCO Development', roleLabel: 'Dev, Consulting, Insurance & Funding (Isolated)' },
       'randolf@tayco.llc': { defaultDisplayName: 'Randolf Joan — TAYCO', roleLabel: 'Executive Direct' },
       'postmaster@tayco.llc': { defaultDisplayName: 'TAYCO Postmaster', roleLabel: 'Postmaster / DMARC' },

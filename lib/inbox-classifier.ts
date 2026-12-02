@@ -313,6 +313,17 @@ function detectOutreachSpam(text: string, email: string): { isSpam: boolean; rea
     addReason(reasons, 'Generic marketing mailbox');
   }
 
+  // Automated digest / alert / job-board / DMARC senders must never escalate to high-priority Client Leads
+  if (
+    /^(?:googlealerts-noreply|noreply-dmarc-support)@google\.com$/i.test(email) ||
+    /^noreply@(?:glassdoor|redditmail)\.com$/i.test(email) ||
+    /^(?:phil|alerts|seekerteam)@ziprecruiter\.com$/i.test(email) ||
+    /\b(?:alerta\s+de\s+google:|google\s+alert\s*[-:]|report\s+domain:\s*[a-z0-9.-]+)\b/i.test(text)
+  ) {
+    score += 55;
+    addReason(reasons, 'Automated alert / digest');
+  }
+
   return { isSpam: score >= 45, reasons, score };
 }
 

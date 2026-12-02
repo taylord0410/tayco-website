@@ -500,7 +500,34 @@ export function scanTextThreat(input: TextThreatScanInput): ThreatAssessment {
     });
   }
 
+const SAFE_JSON_LD_SCRIPT_RE =
+  /<\s*script\s+type\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json')\s*>([\s\S]*?)<\s*\/\s*script\s*>/gi;
+
+/**
+ * Removes benign structured-data <script type="application/ld+json"> blocks (used by Google Alerts,
+ * Schema.org, and calendar invites) ONLY when the opening tag has no extra attributes and the inner
+ * payload parses strictly as valid JSON without embedded script tags or javascript: URIs.
+ */
+function stripSafeJsonLdScripts(raw: string): string {
+  return raw.replace(SAFE_JSON_LD_SCRIPT_RE, (fullMatch, inner: string) => {
+    const body = (inner || '').trim();
+    if (!body || /<\s*\/?\s*script\b/i.test(body) || /\bjavascript\s*:/i.test(body)) {
+      return fullMatch;
+    }
+    try {
+      const parsed: unknown = JSON.parse(body);
+      if (parsed && typeof parsed === 'object') {
+        return ' ';
+      }
+      return fullMatch;
+    } catch {
+      return fullMatch;
+    }
+  });
+}
+
   // 4. XSS / Active HTML
+  const xssCorpus = stripSafeJsonLdScripts(rawCorpus);
   const xssRules: Array<{ code: string; re: RegExp; weight: number; label: string }> = [
     {
       code: 'XSS_SCRIPT_TAG',
@@ -541,7 +568,7 @@ export function scanTextThreat(input: TextThreatScanInput): ThreatAssessment {
   ];
 
   for (const rule of xssRules) {
-    const m = rawCorpus.match(rule.re);
+    const m = xssCorpus.match(rule.re);
     if (m) {
       pushUniqueFinding(findings, {
         category: 'xss_html',

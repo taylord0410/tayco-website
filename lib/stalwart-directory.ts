@@ -16,7 +16,7 @@ export const RESERVED_NON_PROMOTABLE_LOCALS = new Set([
 ]);
 
 export const PROTECTED_CREDENTIAL_SLOTS = new Set(['a', '0']);
-export const ISOLATED_NON_OVERSIGHT_DEPARTMENTS = new Set(['development']);
+export const ISOLATED_NON_OVERSIGHT_DEPARTMENTS = new Set(['development', 'projects']);
 export const OVERSIGHT_SCRIPT_NAME = 'copy-to-info-oversight';
 export const OVERSIGHT_SENT_ROUTING_SCRIPT_NAME = 'file-department-sent';
 

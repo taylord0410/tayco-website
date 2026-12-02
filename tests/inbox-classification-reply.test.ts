@@ -472,6 +472,7 @@ test('Auto-ACK, Direct Portal Reply, Inbound Email Webhook auth/ingestion, and A
     'TAYCO_REPLY_TO_EMAIL',
     'TAYCO_NOTIFY_EMAIL',
     'TAYCO_INBOUND_WEBHOOK_SECRET',
+    'TAYCO_INBOUND_EMAIL_ADMIN_NOTIFY',
   ];
   const prevEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
 
@@ -485,6 +486,7 @@ test('Auto-ACK, Direct Portal Reply, Inbound Email Webhook auth/ingestion, and A
   process.env.TAYCO_EMAIL_FROM = 'info@tayco.llc';
   process.env.TAYCO_REPLY_TO_EMAIL = 'info@tayco.llc';
   process.env.TAYCO_NOTIFY_EMAIL = 'randolf@tayco.llc';
+  process.env.TAYCO_INBOUND_EMAIL_ADMIN_NOTIFY = 'all';
   delete process.env.TAYCO_INBOUND_WEBHOOK_SECRET;
 
   try {
@@ -596,6 +598,31 @@ test('Auto-ACK, Direct Portal Reply, Inbound Email Webhook auth/ingestion, and A
     assert.equal(spamJson.classification.category, 'outreach_spam');
     assert.equal(spamJson.adminNotified, false);
     assert.equal(smtp.captured.length, 1);
+
+    // 5b. Default mode (unset TAYCO_INBOUND_EMAIL_ADMIN_NOTIFY) MUST NOT send duplicate wrapper alerts to Gmail
+    delete process.env.TAYCO_INBOUND_EMAIL_ADMIN_NOTIFY;
+    const quietDefaultRes = await inboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/inbound-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-tayco-webhook-secret': webhookSecret,
+        },
+        body: JSON.stringify({
+          from: 'Buyer <buyer@commercialroofing.test>',
+          to: 'info@tayco.llc',
+          subject: 'Warehouse TPO Roof Replacement RFP',
+          text: 'Need a quote for a 35,000 sq ft commercial TPO roof replacement.',
+          messageId: '<quiet-default-003@commercialroofing.test>',
+        }),
+      }),
+    );
+    assert.equal(quietDefaultRes.status, 201);
+    const quietJson = await quietDefaultRes.json();
+    assert.equal(quietJson.classification.category, 'client_lead');
+    assert.equal(quietJson.adminNotified, false);
+    assert.equal(smtp.captured.length, 1);
+    process.env.TAYCO_INBOUND_EMAIL_ADMIN_NOTIFY = 'all';
 
     // 6. Auto-ACK skips outreach_spam & internal_test, sends for real client lead
     const skippedSpam = await sendSubmissionAutoAck({
@@ -1011,10 +1038,10 @@ test('Multi-brand inbound webhook, TaySupply reply identity lock (409/422/200), 
     assert.doesNotMatch(inboundJson.item.classification.suggestedReply.body, /TAYCO LLC/);
     const tsSubmissionId = inboundJson.id as string;
 
-    // Admin inbound alert should have been sent (1 message captured)
+    // Default inbound webhook mode does NOT send duplicate wrapper alerts to Gmail
+    assert.equal(inboundJson.adminNotified, false);
     const alertCount = smtp.captured.length;
-    assert.equal(alertCount, 1);
-    assert.match(smtp.captured[0].rawData, /X-Brand-Channel: taysupply/);
+    assert.equal(alertCount, 0);
 
     // 2. GET ?brand=taysupply returns only TaySupply submissions, plus full brandCounts & sanitized mailChannels
     const filteredGetRes = await submissionsRoute.GET(
@@ -1626,7 +1653,8 @@ test('POST /api/admin/outbound-email syncs Sent Items across channels, deduplica
     );
     assert.equal(inRes.status, 201);
     const inJson = await inRes.json();
-    assert.equal(smtp.captured.length, 1);
+    assert.equal(inJson.adminNotified, false);
+    assert.equal(smtp.captured.length, 0);
 
     const outReplyRes = await outboundEmailRoute.POST(
       new Request('https://tayco.test/api/admin/outbound-email', {
@@ -1652,7 +1680,7 @@ test('POST /api/admin/outbound-email syncs Sent Items across channels, deduplica
     assert.equal(outReplyJson.item.status, 'read');
     assert.equal(outReplyJson.item.replies.length, 1);
     assert.equal(outReplyJson.item.replies[0].fromEmail, 'info@tayco.llc');
-    assert.equal(smtp.captured.length, 1);
+    assert.equal(smtp.captured.length, 0);
 
     // 4. Portal compose -> outbound webhook with bracket-stripped Message-ID deduplicates cleanly
     const portalComposeRes = await submissionsRoute.POST(
@@ -1809,4 +1837,26 @@ test('classifyWebsiteSubmission flags EN/ES dev & web-agency pitches as outreach
     },
   });
   assert.notEqual(activePolicyRenewal.category, 'outreach_spam');
+
+  // Automated alerts (Google Alerts, Glassdoor, ZipRecruiter) must NOT escalate to Client Lead HIGH
+  const googleAlert = classifyWebsiteSubmission({
+    id: 'sub-galert-008',
+    formKind: 'email',
+    senderName: 'Google Alerts',
+    senderEmail: 'googlealerts-noreply@google.com',
+    summary: 'Alerta de Google: commercial roofing WI — Midwest Diversified Inc Offers Seasonal Guidance on Commercial Roof Repair',
+  });
+  assert.equal(googleAlert.category, 'outreach_spam');
+  assert.equal(googleAlert.priority, 'low');
+  assert.equal(googleAlert.isAutoAckEligible, false);
+
+  const jobAlert = classifyWebsiteSubmission({
+    id: 'sub-glassdoor-009',
+    formKind: 'email',
+    senderName: 'Empleos de Glassdoor',
+    senderEmail: 'noreply@glassdoor.com',
+    summary: 'M.M. Schranz Roofing tiene una oportunidad para ti.',
+  });
+  assert.equal(jobAlert.category, 'outreach_spam');
+  assert.equal(jobAlert.isAutoAckEligible, false);
 });

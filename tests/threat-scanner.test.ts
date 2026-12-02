@@ -386,6 +386,7 @@ test('Inbound email quarantine flow, ERP counts, document scan persistence, and 
     'TAYCO_REPLY_TO_EMAIL',
     'TAYCO_NOTIFY_EMAIL',
     'TAYCO_INBOUND_WEBHOOK_SECRET',
+    'TAYCO_INBOUND_EMAIL_ADMIN_NOTIFY',
     'BLOB_READ_WRITE_TOKEN',
   ];
   const prevEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
@@ -402,6 +403,7 @@ test('Inbound email quarantine flow, ERP counts, document scan persistence, and 
   process.env.TAYCO_REPLY_TO_EMAIL = 'info@tayco.llc';
   process.env.TAYCO_NOTIFY_EMAIL = 'randolf@tayco.llc';
   process.env.TAYCO_INBOUND_WEBHOOK_SECRET = webhookSecret;
+  process.env.TAYCO_INBOUND_EMAIL_ADMIN_NOTIFY = 'all';
   process.env.BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_test_token_never_called';
 
   try {
@@ -468,6 +470,54 @@ test('Inbound email quarantine flow, ERP counts, document scan persistence, and 
     assert.equal(smtp.captured.length, 2);
     assert.match(smtp.captured[1].rawData, /\[SECURITY QUARANTINE\]/);
 
+    // 2b. Benign Google Alerts HTML with valid <script type="application/ld+json"> MUST NOT quarantine
+    const googleAlertRes = await inboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/inbound-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${webhookSecret}`,
+        },
+        body: JSON.stringify({
+          from: 'Google Alerts <googlealerts-noreply@google.com>',
+          to: 'projects@tayco.llc',
+          subject: 'Alerta de Google: commercial roofing WI',
+          text: 'Midwest Diversified Inc Offers Seasonal Guidance on Commercial Roof Repair',
+          html: '<html><body><script type="application/ld+json">{"@context":"http://schema.org","@type":"EmailMessage","description":"Google Alert"}</script><p>Commercial roof news</p></body></html>',
+          messageId: '<galert-jsonld-003@google.com>',
+        }),
+      }),
+    );
+    assert.equal(googleAlertRes.status, 201);
+    const googleAlertJson = await googleAlertRes.json();
+    assert.equal(googleAlertJson.threatAssessment.verdict, 'clean');
+    assert.equal(googleAlertJson.classification.category, 'outreach_spam');
+    assert.equal(googleAlertJson.adminNotified, false);
+    assert.equal(smtp.captured.length, 2);
+
+    // 2c. Malicious JS disguised inside <script type="application/ld+json"> MUST STILL quarantine!
+    const fakeJsonLdRes = await inboundEmailRoute.POST(
+      new Request('https://tayco.test/api/admin/inbound-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${webhookSecret}`,
+        },
+        body: JSON.stringify({
+          from: 'Spoof <bad@evil.test>',
+          to: 'info@tayco.llc',
+          subject: 'Fake JSON-LD',
+          text: 'hello',
+          html: '<script type="application/ld+json">alert(document.cookie)</script>',
+          messageId: '<fake-jsonld-004@evil.test>',
+        }),
+      }),
+    );
+    assert.equal(fakeJsonLdRes.status, 201);
+    const fakeJsonLdJson = await fakeJsonLdRes.json();
+    assert.equal(fakeJsonLdJson.threatAssessment.verdict, 'quarantined');
+    assert.equal(smtp.captured.length, 3);
+
     // 3. Clean submission + suspicious submission + category counts via ERP
     submitWebsite(
       'estimate',
@@ -499,7 +549,7 @@ test('Inbound email quarantine flow, ERP counts, document scan persistence, and 
     };
     const allSubs = listWebsiteSubmissions(adminActor);
     const counts = computeWebsiteSubmissionCategoryCounts(allSubs);
-    assert.equal(counts.quarantined, 2);
+    assert.equal(counts.quarantined, 3);
     assert.equal(counts.suspicious, 1);
 
     // Persisted PDF attachment scan must survive hydration from SQLite

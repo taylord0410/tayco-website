@@ -1020,11 +1020,13 @@ test('appendSentEmailToStalwart imports portal-sent RFC5322 mail into sender & h
 
 test('development@tayco.llc and development@taysupply.com isolated dev-outreach routing parity', () => {
   assert.equal(ISOLATED_NON_OVERSIGHT_DEPARTMENTS.has('development'), true);
+  assert.equal(ISOLATED_NON_OVERSIGHT_DEPARTMENTS.has('projects'), true);
 
-  // 1. Both brands expose isolated development@ profiles in mail-channels
+  // 1. Both brands expose isolated development@ profiles (and TAYCO exposes projects@) in mail-channels
   const tayco = getMailChannelById('tayco');
   const taysupply = getMailChannelById('taysupply');
   assert.ok(tayco?.allowedAddresses.includes('development@tayco.llc'));
+  assert.ok(tayco?.allowedAddresses.includes('projects@tayco.llc'));
   assert.ok(taysupply?.allowedAddresses.includes('development@taysupply.com'));
   assert.equal(
     tayco?.senderProfiles.find((p) => p.email === 'development@tayco.llc')?.defaultDisplayName,

@@ -24,6 +24,17 @@ const MAX_ATTACHMENT_BINARY_BYTES = 10 * 1024 * 1024;
 const MAX_ATTACHMENTS = 10;
 const NO_STORE = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 
+type InboundAdminNotifyMode = 'off' | 'quarantine' | 'all';
+
+function resolveInboundAdminNotifyMode(): InboundAdminNotifyMode {
+  const raw = (process.env.TAYCO_INBOUND_EMAIL_ADMIN_NOTIFY || '').trim().toLowerCase();
+  if (raw === 'all' || raw === '1' || raw === 'true') return 'all';
+  if (raw === 'quarantine') return 'quarantine';
+  // Default off: inbound emails already land directly in their own Stalwart mailboxes;
+  // sending duplicate "classified inbound email" wrapper alerts floods founders' Gmail.
+  return 'off';
+}
+
 function constantTimeSecretMatches(provided: string, expected: string): boolean {
   if (!provided || !expected) return false;
   const providedDigest = createHash('sha256').update(provided, 'utf8').digest();
@@ -255,12 +266,15 @@ export async function POST(request: Request) {
     }
 
     let adminNotified = false;
-    if (
+    const notifyMode = resolveInboundAdminNotifyMode();
+    const shouldNotifyAdmin =
       !ingested.deduplicated &&
-      (isQuarantined ||
-        (ingested.classification.category !== 'outreach_spam' &&
-          ingested.classification.category !== 'internal_test'))
-    ) {
+      ((notifyMode === 'all' &&
+        (isQuarantined ||
+          (ingested.classification.category !== 'outreach_spam' &&
+            ingested.classification.category !== 'internal_test'))) ||
+        (notifyMode === 'quarantine' && isQuarantined));
+    if (shouldNotifyAdmin) {
       const notifyTarget = isQuarantined
         ? {
             ...ingested,
