@@ -707,6 +707,47 @@ export async function POST(request: NextRequest) {
     const extraToAsCc = toEmails.slice(1);
     const combinedCc = Array.from(new Set([...extraToAsCc, ...ccEmails]));
 
+    // Build Gmail/Outlook-compatible RFC 5322 threading headers referencing the latest message in the thread.
+    const formatAngleId = (raw?: string | null): string | null => {
+      const clean = (raw || '').trim().replace(/[\r\n]+/g, '');
+      if (!clean || !clean.includes('@')) return null;
+      return clean.startsWith('<') && clean.endsWith('>') ? clean : `<${clean.replace(/^<+|>+$/g, '')}>`;
+    };
+    let latestThreadMessageId: string | null = null;
+    const orderedRefs: string[] = [];
+    const seenRefs = new Set<string>();
+    const pushRef = (raw?: string | null) => {
+      const formatted = formatAngleId(raw);
+      if (!formatted) return;
+      const key = formatted.toLowerCase();
+      if (!seenRefs.has(key)) {
+        seenRefs.add(key);
+        orderedRefs.push(formatted);
+      }
+    };
+    if (typeof submission.payload?.references === 'string') {
+      for (const token of submission.payload.references.split(/\s+/)) {
+        pushRef(token);
+      }
+    }
+    pushRef(submission.messageId);
+    for (const existingReply of submission.replies || []) {
+      pushRef(existingReply.providerId);
+    }
+    for (let i = (submission.replies || []).length - 1; i >= 0; i -= 1) {
+      const candidate = formatAngleId(submission.replies[i].providerId);
+      if (candidate) {
+        latestThreadMessageId = candidate;
+        break;
+      }
+    }
+    if (!latestThreadMessageId) {
+      latestThreadMessageId = formatAngleId(submission.messageId);
+    }
+    const baseRefs = orderedRefs
+      .filter((ref) => !latestThreadMessageId || ref.toLowerCase() !== latestThreadMessageId.toLowerCase())
+      .slice(-12);
+
     const sendRes = await sendAdminSubmissionReply({
       submissionId: submission.id,
       toEmail: primaryTo,
@@ -719,13 +760,8 @@ export async function POST(request: NextRequest) {
       fromEmail: resolvedFromEmail,
       fromName: resolvedFromName,
       replyTo: resolvedReplyTo,
-      inReplyTo: mode === 'forward' ? null : submission.messageId,
-      references:
-        mode === 'forward'
-          ? null
-          : typeof submission.payload?.references === 'string'
-            ? submission.payload.references
-            : null,
+      inReplyTo: mode === 'forward' ? null : latestThreadMessageId,
+      references: mode === 'forward' ? null : baseRefs.length > 0 ? baseRefs.join(' ') : null,
       attachments: attachments.length > 0 ? attachments : undefined,
     });
 

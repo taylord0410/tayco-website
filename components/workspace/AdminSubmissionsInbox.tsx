@@ -17,10 +17,14 @@ import {
   PRIORITY_BADGE,
   THREAT_VERDICT_BADGE,
   buildChannelsList,
+  buildConversationMessages,
   computeInboxFolderCounts,
   formatFileSize,
   formatRelativeTime,
   formatTime,
+  getThreadLastActivityAt,
+  hasInboundMessages,
+  hasOutboundMessages,
   matchesInboxFolder,
   resolveChannelForItem,
   type InboxFolder,
@@ -126,7 +130,15 @@ export function AdminSubmissionsInbox({
         item.companyOrType.toLowerCase().includes(q) ||
         item.summary.toLowerCase().includes(q) ||
         (item.cc || "").toLowerCase().includes(q) ||
-        (item.attachments || []).some((a) => a.filename.toLowerCase().includes(q))
+        (item.attachments || []).some((a) => a.filename.toLowerCase().includes(q)) ||
+        (item.replies || []).some(
+          (r) =>
+            r.bodyText.toLowerCase().includes(q) ||
+            r.fromEmail.toLowerCase().includes(q) ||
+            (r.fromName || "").toLowerCase().includes(q) ||
+            r.subject.toLowerCase().includes(q) ||
+            (r.attachments || []).some((a) => a.filename.toLowerCase().includes(q)),
+        )
       );
     });
   }, [brandScoped, folder, categoryFilter, search]);
@@ -570,7 +582,14 @@ export function AdminSubmissionsInbox({
               const isSelected = selectedItem?.id === item.id;
               const isUnread = item.status === "unread";
               const verdict = item.threatAssessment?.verdict || "clean";
-              const attCount = item.attachments?.length || 0;
+              const threadMessages = buildConversationMessages(item);
+              const lastMsg = threadMessages[threadMessages.length - 1];
+              const lastActivity = getThreadLastActivityAt(item);
+              const isTwoWay = hasInboundMessages(item) && hasOutboundMessages(item);
+              const attCount = threadMessages.reduce(
+                (sum, m) => sum + (m.attachments?.length || 0),
+                0,
+              );
               return (
                 <div
                   key={item.id}
@@ -634,9 +653,17 @@ export function AdminSubmissionsInbox({
                         >
                           {item.direction === "outbound" ? `To: ${item.senderName}` : item.senderName}
                         </span>
+                        {threadMessages.length > 1 && (
+                          <span
+                            data-testid={`thread-count-${item.id}`}
+                            className="shrink-0 rounded-full border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.2 font-mono text-[10px] font-bold text-emerald-200"
+                          >
+                            {threadMessages.length}
+                          </span>
+                        )}
                       </div>
                       <span className="shrink-0 font-mono text-[10px] text-slate-400">
-                        {formatRelativeTime(item.createdAt)}
+                        {formatRelativeTime(lastActivity)}
                       </span>
                     </div>
 
@@ -644,7 +671,7 @@ export function AdminSubmissionsInbox({
                       {item.companyOrType || item.summary || "(No subject)"}
                     </p>
                     <p className="mt-0.5 truncate text-[11px] text-slate-400">
-                      {item.summary}
+                      {lastMsg ? lastMsg.bodyText : item.summary}
                     </p>
 
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
@@ -656,8 +683,15 @@ export function AdminSubmissionsInbox({
                       >
                         {ch.shortLabel}
                       </span>
-                      <span className="rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-slate-300">
-                        {item.direction === "outbound" ? "OUT" : "IN"}
+                      <span
+                        className={
+                          "rounded border px-1.5 py-0.5 font-mono " +
+                          (isTwoWay
+                            ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                            : "border-slate-700 bg-slate-800/80 text-slate-300")
+                        }
+                      >
+                        {isTwoWay ? "IN ↔ OUT" : item.direction === "outbound" ? "OUT" : "IN"}
                       </span>
                       {attCount > 0 && (
                         <span className="rounded border border-slate-600 bg-slate-800 px-1.5 py-0.5 font-mono text-slate-200">
@@ -674,9 +708,9 @@ export function AdminSubmissionsInbox({
                           {verdict === "quarantined" ? "🛡 Quarantined" : "⚠ Suspicious"}
                         </span>
                       )}
-                      {item.replies.length > 0 && (
+                      {threadMessages.length > 1 && (
                         <span className="font-mono text-emerald-300">
-                          ↩ {item.replies.length}
+                          ↩ {threadMessages.length - 1}
                         </span>
                       )}
                     </div>
@@ -1007,69 +1041,135 @@ export function AdminSubmissionsInbox({
                         </div>
                       )}
 
-                      {/* Sent Replies & Outbound History */}
-                      {item.replies.length > 0 && (
-                        <div
-                          data-testid={`reply-history-${item.id}`}
-                          className="space-y-2.5 rounded-xl border border-emerald-400/35 bg-[#071829] p-4"
-                        >
-                          <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                            Sent Messages History ({item.replies.length})
-                          </p>
-                          {item.replies.map((reply) => {
-                            const replyCh =
-                              channels.find((c) => c.id === reply.brandId) ?? ch;
-                            return (
-                              <div
-                                key={reply.id}
-                                className="rounded-lg border border-slate-700/70 bg-[#0b1f38]/85 p-3 text-xs"
-                              >
-                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/60 pb-1.5">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span
+                      {/* Conversation Thread (Gmail/Outlook chronological chain: Sent & Received unified without duplicating root) */}
+                      {(() => {
+                        const threadMessages = buildConversationMessages(item);
+                        const followUps = threadMessages.slice(1);
+                        if (followUps.length === 0) return null;
+                        return (
+                          <div
+                            data-testid={`reply-history-${item.id}`}
+                            className="space-y-3 rounded-xl border border-emerald-400/35 bg-[#071829] p-4"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                                Conversation Thread ({threadMessages.length} messages · {followUps.length}{" "}
+                                {followUps.length === 1 ? "reply" : "replies"})
+                              </p>
+                              <span className="font-mono text-[10px] text-slate-400">
+                                Chronological · Oldest → Latest
+                              </span>
+                            </div>
+                            {followUps.map((msg, msgIdx) => {
+                              const msgCh = channels.find((c) => c.id === msg.brandId) ?? ch;
+                              const isInboundMsg = msg.direction === "inbound";
+                              const msgQuarantined = msg.securityScan?.verdict === "quarantined";
+                              const msgSuspicious = msg.securityScan?.verdict === "suspicious";
+                              const msgAtts = msg.attachments || [];
+                              return (
+                                <div
+                                  key={msg.id}
+                                  data-testid={`thread-msg-${msg.id}`}
+                                  className={
+                                    "rounded-xl border p-3.5 text-xs " +
+                                    (isInboundMsg
+                                      ? "border-sky-400/40 border-l-4 border-l-sky-400 bg-[#0a2038]/90"
+                                      : "border-emerald-400/35 border-l-4 border-l-emerald-400 bg-[#0b1f38]/85")
+                                  }
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/60 pb-2">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span
+                                        className={
+                                          "rounded-full border px-2 py-0.5 text-[9px] font-extrabold uppercase " +
+                                          (isInboundMsg
+                                            ? "border-sky-400/60 bg-sky-500/20 text-sky-200"
+                                            : "border-emerald-400/60 bg-emerald-500/20 text-emerald-200")
+                                        }
+                                      >
+                                        {isInboundMsg ? "↙ Received" : "↗ Sent"}
+                                      </span>
+                                      <span
+                                        className={
+                                          "rounded-full border px-2 py-0.5 text-[9px] font-extrabold uppercase " +
+                                          msgCh.theme.badgeClass
+                                        }
+                                      >
+                                        {msgCh.shortLabel}
+                                      </span>
+                                      <span className="font-bold text-white">
+                                        #{msgIdx + 2} · {msg.subject}
+                                      </span>
+                                    </div>
+                                    <span className="font-mono text-[10px] text-slate-400">
+                                      {formatTime(msg.timestamp)}
+                                      {!isInboundMsg && msg.sentBy ? ` · by ${msg.sentBy}` : ""}
+                                    </span>
+                                  </div>
+                                  <p className="mt-1.5 text-[11px] text-slate-300 break-all">
+                                    From:{" "}
+                                    <span className="font-semibold text-white">
+                                      {msg.fromName && msg.fromName !== msg.fromEmail
+                                        ? `"${msg.fromName}" `
+                                        : ""}
+                                      &lt;{msg.fromEmail}&gt;
+                                    </span>{" "}
+                                    → To: {msg.toEmail}
+                                    {msg.cc ? ` · Cc: ${msg.cc}` : ""}
+                                    {msg.bcc ? ` · Bcc: ${msg.bcc}` : ""}
+                                  </p>
+                                  {(msgQuarantined || msgSuspicious) && msg.securityScan && (
+                                    <div
                                       className={
-                                        "rounded-full border px-2 py-0.5 text-[9px] font-extrabold uppercase " +
-                                        replyCh.theme.badgeClass
+                                        "mt-2 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold " +
+                                        (msgQuarantined
+                                          ? "border-red-400/70 bg-red-950/45 text-red-100"
+                                          : "border-amber-400/60 bg-amber-950/35 text-amber-100")
                                       }
                                     >
-                                      {replyCh.shortLabel}
-                                    </span>
-                                    <span className="font-bold text-white">{reply.subject}</span>
-                                  </div>
-                                  <span className="font-mono text-[10px] text-slate-400">
-                                    {formatTime(reply.sentAt)} · by {reply.sentBy}
-                                  </span>
+                                      🛡 Security Scan ({msg.securityScan.riskScore}/100):{" "}
+                                      {msg.securityScan.summary}
+                                    </div>
+                                  )}
+                                  {msgAtts.length > 0 && (
+                                    <div className="mt-2 flex flex-wrap gap-1.5">
+                                      {msgAtts.map((att, aIdx) => {
+                                        const canDownloadMsgAtt =
+                                          Boolean(att.id) &&
+                                          att.downloadable !== false &&
+                                          !att.quarantined &&
+                                          !msgQuarantined &&
+                                          att.securityScan?.verdict !== "quarantined";
+                                        return canDownloadMsgAtt && att.id ? (
+                                          <a
+                                            key={`${msg.id}-att-${aIdx}`}
+                                            href={`/api/admin/submissions/attachments/${encodeURIComponent(item.id)}/${encodeURIComponent(att.id)}`}
+                                            download={att.filename}
+                                            className="inline-flex items-center gap-1 rounded border border-emerald-400/60 bg-emerald-500/15 px-2 py-1 font-mono text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                                          >
+                                            ⬇ {att.filename} ({formatFileSize(att.sizeBytes)})
+                                          </a>
+                                        ) : (
+                                          <span
+                                            key={`${msg.id}-att-${aIdx}`}
+                                            className="rounded border border-slate-600 bg-[#071326] px-2 py-0.5 font-mono text-[10px] text-slate-200"
+                                          >
+                                            {att.quarantined || msgQuarantined ? "🔒" : "📎"}{" "}
+                                            {att.filename} ({formatFileSize(att.sizeBytes)})
+                                          </span>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                  <p className="mt-2.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-100">
+                                    {msg.bodyText}
+                                  </p>
                                 </div>
-                                <p className="mt-1.5 text-[11px] text-slate-300 break-all">
-                                  From:{" "}
-                                  <span className="font-semibold text-white">
-                                    {reply.fromName ? `"${reply.fromName}" ` : ""}
-                                    &lt;{reply.fromEmail}&gt;
-                                  </span>{" "}
-                                  → To: {reply.toEmail}
-                                  {reply.cc ? ` · Cc: ${reply.cc}` : ""}
-                                  {reply.bcc ? ` · Bcc: ${reply.bcc}` : ""}
-                                </p>
-                                {reply.attachments && reply.attachments.length > 0 && (
-                                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                    {reply.attachments.map((att, aIdx) => (
-                                      <span
-                                        key={`${reply.id}-att-${aIdx}`}
-                                        className="rounded border border-slate-600 bg-[#071326] px-2 py-0.5 font-mono text-[10px] text-slate-200"
-                                      >
-                                        📎 {att.filename} ({formatFileSize(att.sizeBytes)})
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                                <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-200">
-                                  {reply.bodyText}
-                                </p>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </article>
                 );

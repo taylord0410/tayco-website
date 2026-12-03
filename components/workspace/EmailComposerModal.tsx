@@ -35,8 +35,12 @@ function buildInitialRecipients(
 ): { to: string; cc: string } {
   if (!submission || mode === "compose") return { to: "", cc: "" };
   if (mode === "forward") return { to: "", cc: "" };
-  const primaryTo =
-    submission.direction === "outbound"
+  const latestInboundReply = [...(submission.replies || [])]
+    .reverse()
+    .find((r) => r.direction === "inbound" && r.fromEmail && r.fromEmail.includes("@"));
+  const primaryTo = latestInboundReply
+    ? latestInboundReply.fromEmail.trim().toLowerCase()
+    : submission.direction === "outbound"
       ? String(submission.payload?.to || submission.senderEmail || "")
       : submission.senderEmail || "";
   if (mode === "reply") {

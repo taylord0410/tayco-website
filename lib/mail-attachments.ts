@@ -5,7 +5,7 @@ import {
   randomBytes,
   randomUUID,
 } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { requiredSecret, SUBMISSION_SECRET_NAMES } from './required-secret';
 import {
@@ -301,5 +301,65 @@ export function readEncryptedInboxAttachment(
     return Buffer.concat([decipher.update(data), decipher.final()]);
   } catch {
     return null;
+  }
+}
+
+/**
+ * Safely migrates encrypted attachment blobs when consolidating split email threads into one root submission.
+ * Best-effort and idempotent: never throws on missing directories or read-only storage.
+ */
+export function migrateEncryptedInboxAttachments(
+  fromSubmissionId: string,
+  toSubmissionId: string,
+): number {
+  if (
+    !fromSubmissionId ||
+    !toSubmissionId ||
+    fromSubmissionId === toSubmissionId ||
+    !SAFE_STORAGE_ID_RE.test(fromSubmissionId) ||
+    !SAFE_STORAGE_ID_RE.test(toSubmissionId)
+  ) {
+    return 0;
+  }
+  try {
+    const root = resolveInboxAttachmentsRoot();
+    const srcDir = path.join(root, fromSubmissionId);
+    if (!existsSync(srcDir)) return 0;
+    const files = readdirSync(srcDir).filter((name) => name.endsWith('.enc'));
+    if (files.length === 0) return 0;
+    const dstDir = path.join(root, toSubmissionId);
+    mkdirSync(dstDir, { recursive: true, mode: 0o700 });
+    let moved = 0;
+    for (const file of files) {
+      const srcPath = path.join(srcDir, file);
+      const dstPath = path.join(dstDir, file);
+      if (existsSync(dstPath)) {
+        try {
+          unlinkSync(srcPath);
+        } catch {
+          // ignore cleanup errors
+        }
+        continue;
+      }
+      try {
+        renameSync(srcPath, dstPath);
+      } catch {
+        copyFileSync(srcPath, dstPath);
+        try {
+          unlinkSync(srcPath);
+        } catch {
+          // ignore cleanup errors
+        }
+      }
+      moved += 1;
+    }
+    try {
+      rmdirSync(srcDir);
+    } catch {
+      // ignore if non-empty
+    }
+    return moved;
+  } catch {
+    return 0;
   }
 }

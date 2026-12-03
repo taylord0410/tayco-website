@@ -28,7 +28,7 @@ import {
   resolveMailChannelForMailbox,
   type PublicMailChannel,
 } from './mail-channels';
-import type { StoredEmailAttachmentMeta } from './mail-attachments';
+import { migrateEncryptedInboxAttachments, type StoredEmailAttachmentMeta } from './mail-attachments';
 
 export type Kind = 'project' | 'lead' | 'vendor' | 'document' | 'hours' | 'invoice' | 'note' | 'change' | 'bid' | 'purchase_order' | 'compliance' | 'estimate' | 'proposal' | 'corporate_meeting' | 'followup';
 export type Data = Record<string, unknown>;
@@ -115,7 +115,7 @@ export function database() {
     CREATE TABLE IF NOT EXISTS legacy_archive(hash TEXT PRIMARY KEY,payload TEXT NOT NULL,imported_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS website_submissions(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,form_kind TEXT NOT NULL,sender_name TEXT NOT NULL,sender_email TEXT NOT NULL,sender_phone TEXT NOT NULL,company_or_type TEXT NOT NULL DEFAULT '',location TEXT NOT NULL DEFAULT '',summary TEXT NOT NULL DEFAULT '',payload_encrypted TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'unread',created_at TEXT NOT NULL,read_at TEXT,read_by TEXT,category_override TEXT,brand_id TEXT NOT NULL DEFAULT 'tayco',recipient_mailbox TEXT NOT NULL DEFAULT '',in_reply_to TEXT,is_starred INTEGER NOT NULL DEFAULT 0,direction TEXT NOT NULL DEFAULT 'inbound',cc TEXT NOT NULL DEFAULT '');
     CREATE INDEX IF NOT EXISTS idx_website_submissions_tenant ON website_submissions(tenant_id,status,created_at DESC);
-    CREATE TABLE IF NOT EXISTS website_submission_replies(id TEXT PRIMARY KEY,submission_id TEXT NOT NULL,tenant_id TEXT NOT NULL,from_email TEXT NOT NULL,to_email TEXT NOT NULL,reply_to TEXT,subject TEXT NOT NULL,body_text TEXT NOT NULL,provider_id TEXT,sent_by TEXT NOT NULL,sent_at TEXT NOT NULL,brand_id TEXT NOT NULL DEFAULT 'tayco',from_name TEXT NOT NULL DEFAULT '',cc TEXT NOT NULL DEFAULT '',bcc TEXT NOT NULL DEFAULT '',attachments_json TEXT NOT NULL DEFAULT '[]');
+    CREATE TABLE IF NOT EXISTS website_submission_replies(id TEXT PRIMARY KEY,submission_id TEXT NOT NULL,tenant_id TEXT NOT NULL,from_email TEXT NOT NULL,to_email TEXT NOT NULL,reply_to TEXT,subject TEXT NOT NULL,body_text TEXT NOT NULL,provider_id TEXT,sent_by TEXT NOT NULL,sent_at TEXT NOT NULL,brand_id TEXT NOT NULL DEFAULT 'tayco',from_name TEXT NOT NULL DEFAULT '',cc TEXT NOT NULL DEFAULT '',bcc TEXT NOT NULL DEFAULT '',attachments_json TEXT NOT NULL DEFAULT '[]',direction TEXT NOT NULL DEFAULT 'outbound',security_scan_json TEXT NOT NULL DEFAULT '');
     CREATE INDEX IF NOT EXISTS idx_website_submission_replies_sub ON website_submission_replies(submission_id,sent_at DESC);
     CREATE TABLE IF NOT EXISTS inbound_email_dedup(tenant_id TEXT NOT NULL,message_id TEXT NOT NULL,submission_id TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(tenant_id,message_id));
     PRAGMA user_version=1;`);
@@ -160,6 +160,12 @@ export function database() {
   if (!replyColumns.some((col) => col.name === 'attachments_json')) {
     db.exec("ALTER TABLE website_submission_replies ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'");
   }
+  if (!replyColumns.some((col) => col.name === 'direction')) {
+    db.exec("ALTER TABLE website_submission_replies ADD COLUMN direction TEXT NOT NULL DEFAULT 'outbound'");
+  }
+  if (!replyColumns.some((col) => col.name === 'security_scan_json')) {
+    db.exec("ALTER TABLE website_submission_replies ADD COLUMN security_scan_json TEXT NOT NULL DEFAULT ''");
+  }
 
   const unbackfilledEmails = db
     .prepare("SELECT id,location,brand_id FROM website_submissions WHERE form_kind='email' AND (recipient_mailbox='' OR recipient_mailbox IS NULL)")
@@ -171,6 +177,11 @@ export function database() {
       const channel = resolveMailChannelForMailbox(recipient);
       backfillStmt.run(channel.id, recipient, row.id);
     }
+  }
+  try {
+    consolidateSplitEmailThreads(db);
+  } catch {
+    // Non-fatal best-effort thread consolidation on boot
   }
   seedErpIfNeeded(db);
   connections.set(file, db); return db;
@@ -647,6 +658,7 @@ export type WebsiteSubmissionReply = {
   id: string;
   submissionId: string;
   tenantId: string;
+  direction: 'inbound' | 'outbound';
   fromEmail: string;
   fromName?: string;
   toEmail: string;
@@ -660,6 +672,7 @@ export type WebsiteSubmissionReply = {
   sentAt: string;
   brandId: string;
   attachments?: StoredEmailAttachmentMeta[];
+  securityScan?: CompactThreatScan;
 };
 
 export type WebsiteSubmissionItem = {
@@ -677,6 +690,7 @@ export type WebsiteSubmissionItem = {
   status: 'unread' | 'read' | 'archived';
   isStarred: boolean;
   createdAt: string;
+  lastActivityAt: string;
   readAt: string | null;
   readBy: string | null;
   categoryOverride: SubmissionCategory | null;
@@ -821,6 +835,8 @@ type WebsiteSubmissionReplyRow = {
   cc?: string | null;
   bcc?: string | null;
   attachments_json?: string | null;
+  direction?: string | null;
+  security_scan_json?: string | null;
 };
 
 function parseFormKind(raw: string): SubmissionFormKind {
@@ -839,16 +855,32 @@ function parseReplyAttachments(raw?: string | null): StoredEmailAttachmentMeta[]
   }
 }
 
+function parseReplySecurityScan(raw?: string | null): CompactThreatScan | undefined {
+  if (!raw || typeof raw !== 'string' || !raw.trim()) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as CompactThreatScan;
+    if (parsed && typeof parsed === 'object' && typeof parsed.verdict === 'string') {
+      return parsed;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function mapReplyRow(row: WebsiteSubmissionReplyRow): WebsiteSubmissionReply {
   const brandId = (row.brand_id || '').trim().toLowerCase() || resolveMailChannelForMailbox(row.from_email).id;
   const fromName = (row.from_name || '').trim() || undefined;
   const cc = (row.cc || '').trim() || undefined;
   const bcc = (row.bcc || '').trim() || undefined;
   const attachments = parseReplyAttachments(row.attachments_json);
+  const direction: 'inbound' | 'outbound' = row.direction === 'inbound' ? 'inbound' : 'outbound';
+  const securityScan = parseReplySecurityScan(row.security_scan_json);
   return {
     id: row.id,
     submissionId: row.submission_id,
     tenantId: row.tenant_id,
+    direction,
     fromEmail: row.from_email,
     ...(fromName ? { fromName } : {}),
     toEmail: row.to_email,
@@ -862,6 +894,7 @@ function mapReplyRow(row: WebsiteSubmissionReplyRow): WebsiteSubmissionReply {
     sentAt: row.sent_at,
     brandId,
     ...(attachments ? { attachments } : {}),
+    ...(securityScan ? { securityScan } : {}),
   };
 }
 
@@ -914,6 +947,34 @@ function hydrateWebsiteSubmissionRow(
     brandId: channel.id,
     recipientMailbox,
   });
+
+  // Compute latest thread activity timestamp across root + all replies (Gmail/Outlook thread ordering).
+  let lastActivityAt = r.created_at;
+  let lastActivityMs = Date.parse(r.created_at) || 0;
+  for (const rep of replies) {
+    const repMs = Date.parse(rep.sentAt) || 0;
+    if (repMs > lastActivityMs) {
+      lastActivityMs = repMs;
+      lastActivityAt = rep.sentAt;
+    }
+  }
+
+  // Escalate thread-level threat visibility if any chained inbound reply carries a higher-severity scan.
+  const verdictRank = (v?: string): number => (v === 'quarantined' ? 2 : v === 'suspicious' ? 1 : 0);
+  let effectiveThreat: ThreatAssessment = classification.threatAssessment;
+  for (const rep of replies) {
+    if (rep.direction !== 'inbound' || !rep.securityScan) continue;
+    if (verdictRank(rep.securityScan.verdict) > verdictRank(effectiveThreat.verdict)) {
+      effectiveThreat = {
+        ...effectiveThreat,
+        verdict: rep.securityScan.verdict,
+        riskScore: Math.max(effectiveThreat.riskScore, rep.securityScan.riskScore),
+        blockDownload: effectiveThreat.blockDownload || rep.securityScan.verdict === 'quarantined',
+        summary: rep.securityScan.summary || effectiveThreat.summary,
+      };
+    }
+  }
+
   return {
     id: r.id,
     formKind,
@@ -929,6 +990,7 @@ function hydrateWebsiteSubmissionRow(
     status: (r.status === 'read' || r.status === 'archived' ? r.status : 'unread') as 'unread' | 'read' | 'archived',
     isStarred: Boolean(r.is_starred),
     createdAt: r.created_at,
+    lastActivityAt,
     readAt: r.read_at,
     readBy: r.read_by,
     categoryOverride,
@@ -937,7 +999,7 @@ function hydrateWebsiteSubmissionRow(
     messageId,
     inReplyTo,
     classification,
-    threatAssessment: classification.threatAssessment,
+    threatAssessment: effectiveThreat,
     ...(Array.isArray(payload.attachments) && payload.attachments.length > 0
       ? { attachments: payload.attachments as StoredEmailAttachmentMeta[] }
       : {}),
@@ -948,7 +1010,7 @@ function hydrateWebsiteSubmissionRow(
 const SUBMISSION_SELECT_COLS =
   'id,form_kind,sender_name,sender_email,sender_phone,company_or_type,location,summary,payload_encrypted,status,created_at,read_at,read_by,category_override,brand_id,recipient_mailbox,in_reply_to,is_starred,direction,cc';
 const REPLY_SELECT_COLS =
-  'id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at,brand_id,from_name,cc,bcc,attachments_json';
+  'id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at,brand_id,from_name,cc,bcc,attachments_json,direction,security_scan_json';
 
 export function listWebsiteSubmissions(actor: Actor): WebsiteSubmissionItem[] {
   if (actor.role !== 'admin') throw new ErpError(403, 'Only an administrator can view website form submissions.');
@@ -971,7 +1033,13 @@ export function listWebsiteSubmissions(actor: Actor): WebsiteSubmissionItem[] {
     if (list) list.push(mapped);
     else repliesBySub.set(mapped.submissionId, [mapped]);
   }
-  return rows.map((r) => hydrateWebsiteSubmissionRow(r, cipherKey, repliesBySub.get(r.id) ?? []));
+  const hydrated = rows.map((r) => hydrateWebsiteSubmissionRow(r, cipherKey, repliesBySub.get(r.id) ?? []));
+  hydrated.sort((a, b) => {
+    const diff = (Date.parse(b.lastActivityAt) || 0) - (Date.parse(a.lastActivityAt) || 0);
+    if (diff !== 0) return diff;
+    return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
+  });
+  return hydrated;
 }
 
 export function getWebsiteSubmissionById(actor: Actor, id: string): WebsiteSubmissionItem | null {
@@ -1163,7 +1231,7 @@ export function recordWebsiteSubmissionReply(
 
     const id = randomUUID();
     db.prepare(
-      'INSERT INTO website_submission_replies(id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at,brand_id,from_name,cc,bcc,attachments_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      "INSERT INTO website_submission_replies(id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at,brand_id,from_name,cc,bcc,attachments_json,direction,security_scan_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'outbound','')",
     ).run(
       id,
       submissionId,
@@ -1198,6 +1266,7 @@ export function recordWebsiteSubmissionReply(
       id,
       submissionId,
       tenantId: actor.tenantId,
+      direction: 'outbound',
       fromEmail,
       ...(fromName ? { fromName } : {}),
       toEmail,
@@ -1300,7 +1369,7 @@ export function recordOutboundEmailThread(
     );
 
     db.prepare(
-      'INSERT INTO website_submission_replies(id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at,brand_id,from_name,cc,bcc,attachments_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      "INSERT INTO website_submission_replies(id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at,brand_id,from_name,cc,bcc,attachments_json,direction,security_scan_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'outbound','')",
     ).run(
       replyId,
       id,
@@ -1351,6 +1420,7 @@ export function recordOutboundEmailThread(
           id: replyId,
           submissionId: id,
           tenantId: actor.tenantId,
+          direction: 'outbound',
           fromEmail,
           ...(fromName ? { fromName } : {}),
           toEmail: toJoined,
@@ -1469,6 +1539,374 @@ function recordDedupMessageId(
   ).run(tenantId, norm, submissionId, createdAt);
 }
 
+const THREAD_SUBJECT_PREFIX_RE = /^(?:\s*(?:re|fwd?|rv|aw|sv|res|resp)(?:\[\d+\])?\s*:\s*)+/i;
+const THREAD_REPLY_PREFIX_RE = /^\s*(?:re|aw|sv|res|resp)(?:\[\d+\])?\s*:/i;
+const SUBJECT_FALLBACK_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+function extractReferenceTokens(
+  inReplyTo?: string | null,
+  references?: string | null,
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw?: string | null) => {
+    const norm = normalizeMessageIdToken(raw);
+    if (!norm || seen.has(norm)) return;
+    seen.add(norm);
+    out.push(norm);
+  };
+  if (inReplyTo) push(inReplyTo);
+  if (references) {
+    const tokens = references
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    for (let i = tokens.length - 1; i >= 0; i -= 1) {
+      push(tokens[i]);
+    }
+  }
+  return out;
+}
+
+function normalizeThreadSubject(raw?: string | null): string {
+  const cleaned = (raw || '')
+    .trim()
+    .replace(THREAD_SUBJECT_PREFIX_RE, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  if (!cleaned || cleaned === '(no subject)') return '';
+  return cleaned;
+}
+
+function hasReplySubjectPrefix(raw?: string | null): boolean {
+  return THREAD_REPLY_PREFIX_RE.test(raw || '');
+}
+
+function findParentSubmissionForThread(
+  db: DatabaseSync,
+  tenantId: string,
+  input: {
+    inReplyTo?: string | null;
+    references?: string | null;
+    subject?: string | null;
+    counterpartyEmail?: string | null;
+    brandId?: string | null;
+    timestampIso?: string | null;
+    excludeId?: string | null;
+  },
+): WebsiteSubmissionRow | undefined {
+  const candidateRefs = extractReferenceTokens(input.inReplyTo, input.references);
+  for (const candidate of candidateRefs) {
+    const foundId = findSubmissionIdByMessageId(db, tenantId, candidate);
+    if (!foundId || foundId === input.excludeId) continue;
+    const row = db
+      .prepare(`SELECT ${SUBMISSION_SELECT_COLS} FROM website_submissions WHERE id=? AND tenant_id=?`)
+      .get(foundId, tenantId) as WebsiteSubmissionRow | undefined;
+    if (row) return row;
+  }
+
+  // Safe fallback when a mail client strips In-Reply-To/References on a "Re:" reply:
+  // require exact brand + exact counterparty email + identical normalized subject (>=6 chars) within 30 days.
+  const normSubject = normalizeThreadSubject(input.subject);
+  const counterparty = (input.counterpartyEmail || '').trim().toLowerCase();
+  const brand = (input.brandId || '').trim().toLowerCase();
+  if (
+    hasReplySubjectPrefix(input.subject) &&
+    normSubject.length >= 6 &&
+    counterparty &&
+    brand
+  ) {
+    const refMs = Date.parse(input.timestampIso || '') || Date.now();
+    const candidates = db
+      .prepare(
+        `SELECT ${SUBMISSION_SELECT_COLS} FROM website_submissions WHERE tenant_id=? AND brand_id=? AND form_kind='email' AND lower(sender_email)=? ORDER BY created_at DESC LIMIT 25`,
+      )
+      .all(tenantId, brand, counterparty) as WebsiteSubmissionRow[];
+    for (const row of candidates) {
+      if (row.id === input.excludeId) continue;
+      if (normalizeThreadSubject(row.company_or_type) !== normSubject) continue;
+      const rowMs = Date.parse(row.created_at) || 0;
+      if (Math.abs(refMs - rowMs) <= SUBJECT_FALLBACK_WINDOW_MS) {
+        return row;
+      }
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Idempotently merges already-persisted split email rows (e.g. an inbound reply previously stored as a separate
+ * submission instead of chained onto its parent sent/received thread) into their root thread.
+ */
+export function consolidateSplitEmailThreads(db: DatabaseSync): number {
+  let cipherKey: Buffer | null = null;
+  try {
+    cipherKey = submissionCipherKey();
+  } catch {
+    cipherKey = null;
+  }
+
+  const tenantRows = db
+    .prepare("SELECT DISTINCT tenant_id FROM website_submissions WHERE form_kind='email'")
+    .all() as Array<{ tenant_id: string }>;
+  if (tenantRows.length === 0) return 0;
+
+  let mergedCount = 0;
+  for (const { tenant_id: tenantId } of tenantRows) {
+    const emailRows = db
+      .prepare(
+        `SELECT ${SUBMISSION_SELECT_COLS} FROM website_submissions WHERE tenant_id=? AND form_kind='email' ORDER BY created_at ASC`,
+      )
+      .all(tenantId) as WebsiteSubmissionRow[];
+    if (emailRows.length < 2) continue;
+
+    const existingDedup = db
+      .prepare('SELECT message_id, submission_id FROM inbound_email_dedup WHERE tenant_id=?')
+      .all(tenantId) as Array<{ message_id: string; submission_id: string }>;
+    const existingReplyIds = db
+      .prepare('SELECT submission_id, provider_id FROM website_submission_replies WHERE tenant_id=? AND provider_id IS NOT NULL')
+      .all(tenantId) as Array<{ submission_id: string; provider_id: string }>;
+
+    const activeRowById = new Map<string, WebsiteSubmissionRow>();
+    for (const r of emailRows) activeRowById.set(r.id, r);
+
+    const msgToRoot = new Map<string, string>();
+    for (const d of existingDedup) {
+      const norm = normalizeMessageIdToken(d.message_id);
+      if (norm && activeRowById.has(d.submission_id)) msgToRoot.set(norm, d.submission_id);
+    }
+    for (const rep of existingReplyIds) {
+      const norm = normalizeMessageIdToken(rep.provider_id);
+      if (norm && activeRowById.has(rep.submission_id)) msgToRoot.set(norm, rep.submission_id);
+    }
+
+    const decodedMeta = new Map<
+      string,
+      {
+        messageId: string;
+        inReplyTo: string;
+        references: string;
+        attachments?: StoredEmailAttachmentMeta[];
+        securityScan?: CompactThreatScan;
+        to: string;
+        fromEmail: string;
+        fromName: string;
+      }
+    >();
+
+    for (const r of emailRows) {
+      const payload = cipherKey ? decryptSubmissionPayload(r.payload_encrypted, cipherKey) : {};
+      const payloadMsgId =
+        typeof payload.messageId === 'string'
+          ? payload.messageId
+          : typeof payload.message_id === 'string'
+            ? payload.message_id
+            : '';
+      const payloadInReplyTo = typeof payload.inReplyTo === 'string' ? payload.inReplyTo : '';
+      const payloadReferences = typeof payload.references === 'string' ? payload.references : '';
+      const isOutbound = r.direction === 'outbound';
+      // Note: outbound rows historically stored their own messageId in website_submissions.in_reply_to!
+      const effectiveMsgId = payloadMsgId || (isOutbound && r.in_reply_to ? r.in_reply_to : '');
+      const effectiveInReplyTo = isOutbound
+        ? payloadInReplyTo
+        : (r.in_reply_to || payloadInReplyTo || '');
+      const normMsgId = normalizeMessageIdToken(effectiveMsgId);
+      if (normMsgId && !msgToRoot.has(normMsgId)) {
+        msgToRoot.set(normMsgId, r.id);
+      }
+      decodedMeta.set(r.id, {
+        messageId: effectiveMsgId.trim(),
+        inReplyTo: effectiveInReplyTo.trim(),
+        references: payloadReferences.trim(),
+        attachments: Array.isArray(payload.attachments)
+          ? (payload.attachments as StoredEmailAttachmentMeta[])
+          : undefined,
+        securityScan:
+          payload.securityScan && typeof payload.securityScan === 'object'
+            ? (payload.securityScan as CompactThreatScan)
+            : undefined,
+        to:
+          isOutbound
+            ? typeof payload.to === 'string' && payload.to.trim()
+              ? payload.to.trim()
+              : r.sender_email
+            : r.recipient_mailbox || (typeof payload.to === 'string' ? payload.to.trim() : r.location),
+        fromEmail: isOutbound
+          ? (typeof payload.fromEmail === 'string' && payload.fromEmail.trim()
+              ? payload.fromEmail.trim().toLowerCase()
+              : (r.recipient_mailbox || r.location).trim().toLowerCase())
+          : r.sender_email.trim().toLowerCase(),
+        fromName: isOutbound
+          ? (typeof payload.fromName === 'string' ? payload.fromName.trim() : '')
+          : r.sender_name,
+      });
+    }
+
+    // Track subject+counterparty roots among already-processed earlier rows
+    const subjectRootIndex = new Map<string, { rootId: string; lastMs: number }>();
+    const redirectRoot = new Map<string, string>();
+    const resolveRoot = (id: string): string => {
+      let cur = id;
+      const seen = new Set<string>();
+      while (redirectRoot.has(cur) && !seen.has(cur)) {
+        seen.add(cur);
+        cur = redirectRoot.get(cur)!;
+      }
+      return cur;
+    };
+
+    const insertReplyStmt = db.prepare(
+      'INSERT INTO website_submission_replies(id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at,brand_id,from_name,cc,bcc,attachments_json,direction,security_scan_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    );
+    const reparentRepliesStmt = db.prepare(
+      'UPDATE website_submission_replies SET submission_id=? WHERE tenant_id=? AND submission_id=?',
+    );
+    const reparentDedupStmt = db.prepare(
+      'UPDATE inbound_email_dedup SET submission_id=? WHERE tenant_id=? AND submission_id=?',
+    );
+    const deleteChildStmt = db.prepare('DELETE FROM website_submissions WHERE id=? AND tenant_id=?');
+
+    const mergesToMigrateFiles: Array<{ fromId: string; toId: string }> = [];
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const r of emailRows) {
+        const meta = decodedMeta.get(r.id)!;
+        const refs = extractReferenceTokens(meta.inReplyTo, meta.references);
+        let targetRootId: string | null = null;
+
+        for (const refToken of refs) {
+          const hit = msgToRoot.get(refToken);
+          if (hit) {
+            const resolved = resolveRoot(hit);
+            if (resolved !== r.id && activeRowById.has(resolved)) {
+              targetRootId = resolved;
+              break;
+            }
+          }
+        }
+
+        const normSubj = normalizeThreadSubject(r.company_or_type);
+        const brandKey = (r.brand_id || 'tayco').trim().toLowerCase();
+        const counterpartyKey = r.sender_email.trim().toLowerCase();
+        const subjKey = normSubj.length >= 6 && counterpartyKey ? `${brandKey}|${counterpartyKey}|${normSubj}` : '';
+        const rowMs = Date.parse(r.created_at) || 0;
+
+        if (!targetRootId && hasReplySubjectPrefix(r.company_or_type) && subjKey) {
+          const hit = subjectRootIndex.get(subjKey);
+          if (hit && hit.rootId !== r.id && activeRowById.has(hit.rootId) && Math.abs(rowMs - hit.lastMs) <= SUBJECT_FALLBACK_WINDOW_MS) {
+            targetRootId = hit.rootId;
+          }
+        }
+
+        if (!targetRootId) {
+          if (subjKey) {
+            subjectRootIndex.set(subjKey, { rootId: r.id, lastMs: rowMs });
+          }
+          continue;
+        }
+
+        // Merge child row r into targetRootId
+        const isOutboundChild = r.direction === 'outbound';
+        const childDirection: 'inbound' | 'outbound' = isOutboundChild ? 'outbound' : 'inbound';
+        const normChildMsgId = normalizeMessageIdToken(meta.messageId);
+
+        const existingChildReplies = db
+          .prepare(`SELECT ${REPLY_SELECT_COLS} FROM website_submission_replies WHERE submission_id=? AND tenant_id=?`)
+          .all(r.id, tenantId) as WebsiteSubmissionReplyRow[];
+        const alreadyHasSelfMirror =
+          isOutboundChild &&
+          existingChildReplies.some(
+            (rep) =>
+              (normChildMsgId && normalizeMessageIdToken(rep.provider_id) === normChildMsgId) ||
+              (rep.sent_at === r.created_at && rep.from_email.toLowerCase() === meta.fromEmail),
+          );
+        const parentAlreadyHasMsg =
+          normChildMsgId
+            ? Boolean(
+                db
+                  .prepare(
+                    "SELECT 1 FROM website_submission_replies WHERE submission_id=? AND tenant_id=? AND provider_id IS NOT NULL AND lower(trim(replace(replace(provider_id, '<', ''), '>', ''))) = ? LIMIT 1",
+                  )
+                  .get(targetRootId, tenantId, normChildMsgId),
+              )
+            : false;
+
+        if (!alreadyHasSelfMirror && !parentAlreadyHasMsg) {
+          insertReplyStmt.run(
+            randomUUID(),
+            targetRootId,
+            tenantId,
+            meta.fromEmail,
+            meta.to,
+            meta.fromEmail,
+            r.company_or_type || '(No subject)',
+            r.summary || '(No text body)',
+            meta.messageId || null,
+            meta.fromEmail,
+            r.created_at,
+            brandKey,
+            meta.fromName,
+            r.cc || '',
+            '',
+            formatStoredAttachmentsJson(meta.attachments),
+            childDirection,
+            meta.securityScan ? JSON.stringify(meta.securityScan) : '',
+          );
+        }
+
+        if (existingChildReplies.length > 0) {
+          reparentRepliesStmt.run(targetRootId, tenantId, r.id);
+        }
+        reparentDedupStmt.run(targetRootId, tenantId, r.id);
+        if (normChildMsgId) {
+          recordDedupMessageId(db, tenantId, meta.messageId, targetRootId, r.created_at);
+          msgToRoot.set(normChildMsgId, targetRootId);
+        }
+
+        const parentRow = activeRowById.get(targetRootId)!;
+        if (r.is_starred && !parentRow.is_starred) {
+          db.prepare('UPDATE website_submissions SET is_starred=1 WHERE id=? AND tenant_id=?').run(
+            targetRootId,
+            tenantId,
+          );
+          parentRow.is_starred = 1;
+        }
+        if (childDirection === 'inbound' && r.status === 'unread' && parentRow.status !== 'unread') {
+          db.prepare("UPDATE website_submissions SET status='unread', read_at=NULL, read_by=NULL WHERE id=? AND tenant_id=?").run(
+            targetRootId,
+            tenantId,
+          );
+          parentRow.status = 'unread';
+          parentRow.read_at = null;
+          parentRow.read_by = null;
+        }
+
+        deleteChildStmt.run(r.id, tenantId);
+        activeRowById.delete(r.id);
+        redirectRoot.set(r.id, targetRootId);
+        if (subjKey) {
+          subjectRootIndex.set(subjKey, { rootId: targetRootId, lastMs: Math.max(rowMs, subjectRootIndex.get(subjKey)?.lastMs ?? 0) });
+        }
+        mergesToMigrateFiles.push({ fromId: r.id, toId: targetRootId });
+        mergedCount += 1;
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+
+    for (const pair of mergesToMigrateFiles) {
+      migrateEncryptedInboxAttachments(pair.fromId, pair.toId);
+    }
+  }
+
+  return mergedCount;
+}
+
 function parseMailboxFrom(rawFrom: string, fallbackName?: string): { name: string; email: string } {
   const cleaned = rawFrom.trim();
   const match = cleaned.match(/^(.*)<([^<>]+)>$/);
@@ -1520,7 +1958,7 @@ export function ingestInboundWebsiteEmail(input: {
   tenantId?: string;
   attachments?: StoredEmailAttachmentMeta[];
   securityScan?: ThreatAssessment | CompactThreatScan;
-}): WebsiteSubmissionItem & { deduplicated: boolean } {
+}): WebsiteSubmissionItem & { deduplicated: boolean; attachedToSubmissionId?: string } {
   const cipherKey = submissionCipherKey();
   const tenantId = input.tenantId || process.env.TAYCO_PUBLIC_TENANT_ID || 'tayco_llc';
   const { name: senderName, email: senderEmail } = parseMailboxFrom(text(input.from, 'sender address', 320), input.fromName);
@@ -1562,10 +2000,6 @@ export function ingestInboundWebsiteEmail(input: {
       }
     }
 
-    const id =
-      typeof input.id === 'string' && /^[A-Za-z0-9_-]{8,100}$/.test(input.id.trim())
-        ? input.id.trim()
-        : randomUUID();
     const compactSecurityScan = input.securityScan
       ? 'findingsCount' in input.securityScan
         ? input.securityScan
@@ -1583,6 +2017,75 @@ export function ingestInboundWebsiteEmail(input: {
           ...(att.securityScan ? { securityScan: att.securityScan } : {}),
         }))
       : undefined;
+
+    // Chain inbound replies onto an existing sent or received conversation thread (Gmail/Outlook behavior).
+    const matchedParentRow = findParentSubmissionForThread(db, tenantId, {
+      inReplyTo,
+      references,
+      subject,
+      counterpartyEmail: senderEmail,
+      brandId: channel.id,
+      timestampIso: createdAt,
+    });
+
+    if (matchedParentRow) {
+      const replyId = randomUUID();
+      const attachmentsJson = formatStoredAttachmentsJson(compactAttachments);
+      const securityScanJson = compactSecurityScan ? JSON.stringify(compactSecurityScan) : '';
+      db.prepare(
+        "INSERT INTO website_submission_replies(id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at,brand_id,from_name,cc,bcc,attachments_json,direction,security_scan_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'inbound',?)",
+      ).run(
+        replyId,
+        matchedParentRow.id,
+        tenantId,
+        senderEmail,
+        toMailbox,
+        senderEmail,
+        subject,
+        bodySummary || '(No text body)',
+        messageId || null,
+        senderEmail,
+        createdAt,
+        channel.id,
+        senderName,
+        ccMailbox,
+        '',
+        attachmentsJson,
+        securityScanJson,
+      );
+
+      // Resurface thread as unread in Inbox + Unread (and unarchive if it was archived), matching Gmail/Outlook.
+      db.prepare("UPDATE website_submissions SET status='unread', read_at=NULL, read_by=NULL WHERE id=? AND tenant_id=?").run(
+        matchedParentRow.id,
+        tenantId,
+      );
+      const updatedParentRow: WebsiteSubmissionRow = {
+        ...matchedParentRow,
+        status: 'unread',
+        read_at: null,
+        read_by: null,
+      };
+
+      if (messageId) {
+        recordDedupMessageId(db, tenantId, messageId, matchedParentRow.id, createdAt);
+      }
+
+      const replyRows = db
+        .prepare(
+          `SELECT ${REPLY_SELECT_COLS} FROM website_submission_replies WHERE submission_id=? AND tenant_id=? ORDER BY sent_at ASC`,
+        )
+        .all(matchedParentRow.id, tenantId) as WebsiteSubmissionReplyRow[];
+      return {
+        ...hydrateWebsiteSubmissionRow(updatedParentRow, cipherKey, replyRows.map(mapReplyRow)),
+        deduplicated: false,
+        attachedToSubmissionId: matchedParentRow.id,
+      };
+    }
+
+    const id =
+      typeof input.id === 'string' && /^[A-Za-z0-9_-]{8,100}$/.test(input.id.trim())
+        ? input.id.trim()
+        : randomUUID();
     const payload: Record<string, unknown> = {
       source: 'inbound_email',
       brandId: channel.id,
@@ -1737,35 +2240,19 @@ export function ingestOutboundWebsiteEmail(input: {
       }
     }
 
-    const candidateRefs: string[] = [];
-    if (inReplyTo) candidateRefs.push(inReplyTo);
-    if (references) {
-      const refTokens = references
-        .split(/\s+/)
-        .map((t) => t.trim())
-        .filter(Boolean);
-      for (let i = refTokens.length - 1; i >= 0; i -= 1) {
-        candidateRefs.push(refTokens[i]);
-      }
-    }
-
-    let matchedParentRow: WebsiteSubmissionRow | undefined;
-    for (const candidate of candidateRefs) {
-      const foundId = findSubmissionIdByMessageId(db, tenantId, candidate);
-      if (!foundId) continue;
-      const row = db
-        .prepare(`SELECT ${SUBMISSION_SELECT_COLS} FROM website_submissions WHERE id=? AND tenant_id=?`)
-        .get(foundId, tenantId) as WebsiteSubmissionRow | undefined;
-      if (row) {
-        matchedParentRow = row;
-        break;
-      }
-    }
+    let matchedParentRow = findParentSubmissionForThread(db, tenantId, {
+      inReplyTo,
+      references,
+      subject,
+      counterpartyEmail: primaryToEmail,
+      brandId: channel.id,
+      timestampIso: sentAt,
+    });
 
     if (matchedParentRow) {
       const replyId = randomUUID();
       db.prepare(
-        'INSERT INTO website_submission_replies(id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at,brand_id,from_name,cc,bcc,attachments_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        "INSERT INTO website_submission_replies(id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at,brand_id,from_name,cc,bcc,attachments_json,direction,security_scan_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'outbound','')",
       ).run(
         replyId,
         matchedParentRow.id,
@@ -1867,7 +2354,7 @@ export function ingestOutboundWebsiteEmail(input: {
     );
 
     db.prepare(
-      'INSERT INTO website_submission_replies(id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at,brand_id,from_name,cc,bcc,attachments_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      "INSERT INTO website_submission_replies(id,submission_id,tenant_id,from_email,to_email,reply_to,subject,body_text,provider_id,sent_by,sent_at,brand_id,from_name,cc,bcc,attachments_json,direction,security_scan_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'outbound','')",
     ).run(
       replyId,
       id,
@@ -1918,6 +2405,7 @@ export function ingestOutboundWebsiteEmail(input: {
       id: replyId,
       submissionId: id,
       tenantId,
+      direction: 'outbound',
       fromEmail,
       ...(fromName ? { fromName } : {}),
       toEmail: toJoined,

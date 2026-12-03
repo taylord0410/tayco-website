@@ -247,8 +247,7 @@ export async function POST(request: Request) {
 
     if (
       !ingested.deduplicated &&
-      ingested.id === candidateSubmissionId &&
-      ingested.threatAssessment.verdict !== 'quarantined' &&
+      combinedAssessment.verdict !== 'quarantined' &&
       cleanBuffers.length > 0
     ) {
       for (const entry of cleanBuffers) {
@@ -256,12 +255,12 @@ export async function POST(request: Request) {
       }
     }
 
-    const isQuarantined = ingested.threatAssessment.verdict === 'quarantined';
+    const isQuarantined = combinedAssessment.verdict === 'quarantined';
     if (isQuarantined) {
       console.warn('TAYCO inbound email quarantined by security scanner', {
         submissionId: ingested.id,
-        riskScore: ingested.threatAssessment.riskScore,
-        codes: ingested.threatAssessment.findings.map((f) => f.code),
+        riskScore: combinedAssessment.riskScore,
+        codes: combinedAssessment.findings.map((f) => f.code),
       });
     }
 
@@ -301,6 +300,7 @@ export async function POST(request: Request) {
         success: true,
         deduplicated: ingested.deduplicated,
         id: ingested.id,
+        attachedToSubmissionId: ingested.attachedToSubmissionId ?? null,
         brandId: ingested.brandId,
         recipientMailbox: ingested.recipientMailbox,
         classification: ingested.classification,

@@ -1,7 +1,8 @@
-import type { WebsiteSubmissionItem } from "@/lib/erp";
+import type { WebsiteSubmissionItem, WebsiteSubmissionReply } from "@/lib/erp";
 import type { PublicMailChannel, SenderProfile } from "@/lib/mail-channels";
 import type { SubmissionCategory, SubmissionPriority } from "@/lib/inbox-classifier";
-import type { ThreatVerdict } from "@/lib/threat-scanner";
+import type { CompactThreatScan, ThreatVerdict } from "@/lib/threat-scanner";
+import type { StoredEmailAttachmentMeta } from "@/lib/mail-attachments";
 
 export type InboxFolder =
   | "all"
@@ -549,39 +550,198 @@ export interface InboxFolderCounts {
   spamCount: number;
 }
 
+export interface ConversationMessage {
+  id: string;
+  direction: "inbound" | "outbound";
+  fromName: string;
+  fromEmail: string;
+  toEmail: string;
+  cc?: string;
+  bcc?: string;
+  subject: string;
+  bodyText: string;
+  timestamp: string;
+  brandId: string;
+  sentBy?: string;
+  attachments?: StoredEmailAttachmentMeta[];
+  securityScan?: CompactThreatScan;
+  isRoot: boolean;
+}
+
+function normalizeMsgIdForCompare(raw?: string | null): string {
+  return (raw || "").trim().replace(/^<+|>+$/g, "").trim().toLowerCase();
+}
+
+export function hasInboundMessages(
+  item: Pick<WebsiteSubmissionItem, "direction" | "replies">,
+): boolean {
+  return (
+    item.direction !== "outbound" ||
+    (item.replies || []).some((r) => r.direction === "inbound")
+  );
+}
+
+export function hasOutboundMessages(
+  item: Pick<WebsiteSubmissionItem, "direction" | "replies">,
+): boolean {
+  return (
+    item.direction === "outbound" ||
+    (item.replies || []).some((r) => r.direction !== "inbound")
+  );
+}
+
+export function getThreadLastActivityAt(
+  item: Pick<WebsiteSubmissionItem, "createdAt" | "replies"> & { lastActivityAt?: string },
+): string {
+  if (item.lastActivityAt) return item.lastActivityAt;
+  let latest = item.createdAt;
+  let latestMs = Date.parse(item.createdAt) || 0;
+  for (const r of item.replies || []) {
+    const ms = Date.parse(r.sentAt) || 0;
+    if (ms > latestMs) {
+      latestMs = ms;
+      latest = r.sentAt;
+    }
+  }
+  return latest;
+}
+
+function isOutboundRootSelfMirror(
+  item: WebsiteSubmissionItem,
+  reply: WebsiteSubmissionReply,
+): boolean {
+  if (item.direction !== "outbound") return false;
+  if (reply.direction === "inbound") return false;
+  const rootMid = normalizeMsgIdForCompare(item.messageId);
+  const replyMid = normalizeMsgIdForCompare(reply.providerId);
+  if (rootMid && replyMid && rootMid === replyMid) return true;
+  const rootFrom = String(item.payload?.fromEmail || item.recipientMailbox || "")
+    .trim()
+    .toLowerCase();
+  if (
+    reply.sentAt === item.createdAt &&
+    rootFrom &&
+    reply.fromEmail.trim().toLowerCase() === rootFrom
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
- * Matches inbox folder tabs while keeping standalone outbound threads strictly out of Inbox/Unread/Threats.
+ * Builds the deduplicated chronological Gmail/Outlook-style message list for a thread.
+ */
+export function buildConversationMessages(item: WebsiteSubmissionItem): ConversationMessage[] {
+  const p = item.payload || {};
+  const isOutboundRoot = item.direction === "outbound";
+  const rootFromEmail = isOutboundRoot
+    ? String(p.fromEmail || item.recipientMailbox || item.location || "").trim()
+    : item.senderEmail;
+  const rootFromName = isOutboundRoot
+    ? String(p.fromName || "").trim() || rootFromEmail
+    : item.senderName;
+  const rootToEmail = isOutboundRoot
+    ? String(p.to || item.senderEmail || "").trim()
+    : item.recipientMailbox || String(p.to || "").trim();
+  const rootBody =
+    typeof p.text === "string" && p.text.trim()
+      ? p.text.trim()
+      : item.summary || "(Empty message body)";
+
+  const messages: ConversationMessage[] = [
+    {
+      id: `root:${item.id}`,
+      direction: isOutboundRoot ? "outbound" : "inbound",
+      fromName: rootFromName,
+      fromEmail: rootFromEmail,
+      toEmail: rootToEmail,
+      cc: item.cc || (typeof p.cc === "string" ? p.cc : undefined),
+      bcc: typeof p.bcc === "string" ? p.bcc : undefined,
+      subject: item.companyOrType || "(No subject)",
+      bodyText: rootBody,
+      timestamp: item.createdAt,
+      brandId: item.brandId,
+      sentBy: isOutboundRoot ? item.readBy || rootFromEmail : item.senderEmail,
+      attachments: item.attachments,
+      securityScan:
+        p.securityScan && typeof p.securityScan === "object"
+          ? (p.securityScan as CompactThreatScan)
+          : undefined,
+      isRoot: true,
+    },
+  ];
+
+  let skippedSelfMirror = false;
+  for (const reply of item.replies || []) {
+    if (!skippedSelfMirror && isOutboundRootSelfMirror(item, reply)) {
+      skippedSelfMirror = true;
+      continue;
+    }
+    const dir: "inbound" | "outbound" = reply.direction === "inbound" ? "inbound" : "outbound";
+    messages.push({
+      id: reply.id,
+      direction: dir,
+      fromName: reply.fromName || reply.fromEmail,
+      fromEmail: reply.fromEmail,
+      toEmail: reply.toEmail,
+      cc: reply.cc,
+      bcc: reply.bcc,
+      subject: reply.subject,
+      bodyText: reply.bodyText,
+      timestamp: reply.sentAt,
+      brandId: reply.brandId || item.brandId,
+      sentBy: reply.sentBy,
+      attachments: reply.attachments,
+      securityScan: reply.securityScan,
+      isRoot: false,
+    });
+  }
+
+  messages.sort((a, b) => {
+    const diff = (Date.parse(a.timestamp) || 0) - (Date.parse(b.timestamp) || 0);
+    if (diff !== 0) return diff;
+    if (a.isRoot !== b.isRoot) return a.isRoot ? -1 : 1;
+    return 0;
+  });
+
+  return messages;
+}
+
+/**
+ * Matches inbox folder tabs like Gmail/Outlook:
+ * - Standalone outbound threads stay strictly in Sent & Replied.
+ * - Once a sent thread receives an inbound reply, the unified thread surfaces in BOTH Inbox/Unread AND Sent & Replied.
  */
 export function matchesInboxFolder(
   item: Pick<WebsiteSubmissionItem, "status" | "direction" | "isStarred" | "replies" | "threatAssessment">,
   folder: InboxFolder,
 ): boolean {
-  if (folder === "unread") return item.status === "unread" && item.direction !== "outbound";
+  const hasInbound = hasInboundMessages(item);
+  const hasOutbound = hasOutboundMessages(item);
+  if (folder === "unread") return item.status === "unread" && hasInbound;
   if (folder === "starred") return Boolean(item.isStarred);
   if (folder === "sent") {
-    return item.status !== "archived" && (item.direction === "outbound" || item.replies.length > 0);
+    return item.status !== "archived" && hasOutbound;
   }
   if (folder === "threats") {
     return (
       item.status !== "archived" &&
-      item.direction !== "outbound" &&
+      hasInbound &&
       (item.threatAssessment?.verdict === "quarantined" ||
         item.threatAssessment?.verdict === "suspicious")
     );
   }
   if (folder === "archived") return item.status === "archived";
-  return item.status !== "archived" && item.direction !== "outbound";
+  return item.status !== "archived" && hasInbound;
 }
 
 export function computeInboxFolderCounts(brandScoped: WebsiteSubmissionItem[]): InboxFolderCounts {
-  const activeInbound = brandScoped.filter((s) => s.status !== "archived" && s.direction !== "outbound");
+  const activeInbound = brandScoped.filter((s) => s.status !== "archived" && hasInboundMessages(s));
   return {
     all: activeInbound.length,
-    unread: brandScoped.filter((s) => s.status === "unread" && s.direction !== "outbound").length,
+    unread: brandScoped.filter((s) => s.status === "unread" && hasInboundMessages(s)).length,
     starred: brandScoped.filter((s) => s.isStarred).length,
-    sent: brandScoped.filter(
-      (s) => s.status !== "archived" && (s.direction === "outbound" || s.replies.length > 0),
-    ).length,
+    sent: brandScoped.filter((s) => s.status !== "archived" && hasOutboundMessages(s)).length,
     threats: activeInbound.filter(
       (s) =>
         s.threatAssessment?.verdict === "quarantined" ||

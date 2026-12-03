@@ -11,6 +11,7 @@ import * as auth from '../lib/auth';
 import {
   archiveSpamWebsiteSubmissions,
   computeWebsiteSubmissionBrandCounts,
+  consolidateSplitEmailThreads,
   database,
   getWebsiteSubmissionById,
   ingestInboundWebsiteEmail,
@@ -40,7 +41,14 @@ import * as submissionsRoute from '../app/api/admin/submissions/route';
 import * as inboundEmailRoute from '../app/api/admin/inbound-email/route';
 import * as outboundEmailRoute from '../app/api/admin/outbound-email/route';
 import * as attachmentDownloadRoute from '../app/api/admin/submissions/attachments/[submissionId]/[attachmentId]/route';
-import { computeInboxFolderCounts, matchesInboxFolder } from '../components/workspace/inbox-helpers';
+import {
+  buildConversationMessages,
+  computeInboxFolderCounts,
+  getThreadLastActivityAt,
+  hasInboundMessages,
+  hasOutboundMessages,
+  matchesInboxFolder,
+} from '../components/workspace/inbox-helpers';
 
 function startMockSmtpServer() {
   const captured: Array<{
@@ -1859,4 +1867,369 @@ test('classifyWebsiteSubmission flags EN/ES dev & web-agency pitches as outreach
   });
   assert.equal(jobAlert.category, 'outreach_spam');
   assert.equal(jobAlert.isAutoAckEligible, false);
+});
+
+test('Gmail/Outlook bidirectional threading: inbound replies chain onto Sent threads, resurface Inbox+Unread, chain In-Reply-To/References, support reply attachments & retroactive DB consolidation', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tayco-thread-chain-'));
+  const prevEnv = {
+    TAYCO_ERP_DB_PATH: process.env.TAYCO_ERP_DB_PATH,
+    TAYCO_AUTH_DB_PATH: process.env.TAYCO_AUTH_DB_PATH,
+    TAYCO_DATA_ENCRYPTION_KEY: process.env.TAYCO_DATA_ENCRYPTION_KEY,
+    TAYCO_SESSION_SECRET: process.env.TAYCO_SESSION_SECRET,
+    TAYCO_PASSWORD_PEPPER: process.env.TAYCO_PASSWORD_PEPPER,
+    TAYCO_APP_URL: process.env.TAYCO_APP_URL,
+    TAYCO_PUBLIC_TENANT_ID: process.env.TAYCO_PUBLIC_TENANT_ID,
+    TAYCO_INBOUND_WEBHOOK_SECRET: process.env.TAYCO_INBOUND_WEBHOOK_SECRET,
+    TAYCO_INBOUND_EMAIL_ADMIN_NOTIFY: process.env.TAYCO_INBOUND_EMAIL_ADMIN_NOTIFY,
+    STALWART_SMTP_HOST: process.env.STALWART_SMTP_HOST,
+    STALWART_SMTP_PORT: process.env.STALWART_SMTP_PORT,
+    STALWART_SMTP_TLS: process.env.STALWART_SMTP_TLS,
+    STALWART_SMTP_TLS_MODE: process.env.STALWART_SMTP_TLS_MODE,
+    STALWART_SMTP_USER: process.env.STALWART_SMTP_USER,
+    STALWART_SMTP_PASS: process.env.STALWART_SMTP_PASS,
+    TAYSUPPLY_SMTP_USER: process.env.TAYSUPPLY_SMTP_USER,
+    TAYSUPPLY_SMTP_PASS: process.env.TAYSUPPLY_SMTP_PASS,
+  };
+
+  const smtp = await startMockSmtpServer();
+  resetAdminMailRateLimitForTests();
+
+  try {
+    process.env.TAYCO_ERP_DB_PATH = path.join(dir, 'erp.sqlite');
+    process.env.TAYCO_AUTH_DB_PATH = path.join(dir, 'auth.sqlite');
+    process.env.TAYCO_DATA_ENCRYPTION_KEY = randomBytes(32).toString('hex');
+    process.env.TAYCO_SESSION_SECRET = randomBytes(32).toString('hex');
+    process.env.TAYCO_PASSWORD_PEPPER = randomBytes(16).toString('hex');
+    process.env.TAYCO_APP_URL = 'https://tayco.llc';
+    process.env.TAYCO_PUBLIC_TENANT_ID = 'tayco_llc';
+    process.env.TAYCO_INBOUND_WEBHOOK_SECRET = 'thread-webhook-secret-999';
+    process.env.TAYCO_INBOUND_EMAIL_ADMIN_NOTIFY = 'off';
+    process.env.STALWART_SMTP_HOST = '127.0.0.1';
+    process.env.STALWART_SMTP_PORT = String(smtp.port);
+    process.env.STALWART_SMTP_TLS = 'none';
+    process.env.STALWART_SMTP_TLS_MODE = 'none';
+    process.env.STALWART_SMTP_USER = 'info@tayco.llc';
+    process.env.STALWART_SMTP_PASS = 'tayco-pass-test';
+    process.env.TAYSUPPLY_SMTP_USER = 'info@taysupply.com';
+    process.env.TAYSUPPLY_SMTP_PASS = 'test-pass';
+
+    const tenantId = 'tayco_llc';
+    const adminPassword = 'Strong-Admin-Password-2026!';
+    await auth.provisionAdmin('admin@tayco.llc', adminPassword);
+    const adminActor: Actor = {
+      id: 'admin-thread-test',
+      email: 'admin@tayco.llc',
+      role: 'admin',
+      tenantId,
+      projectIds: [],
+    };
+    const login = await auth.signIn('admin@tayco.llc', adminPassword);
+    const sessionCookie = `tayco_session=${encodeURIComponent(login.cookie)}`;
+
+    // 1. Outbound email synced from Sent (e.g. vendors@taysupply.com -> supplier@mrcool.test)
+    const sentReq = new Request('https://tayco.llc/api/admin/outbound-email', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer thread-webhook-secret-999',
+      },
+      body: JSON.stringify({
+        brandId: 'taysupply',
+        from: 'vendors@taysupply.com',
+        fromName: 'TaySupply Vendors',
+        to: 'dealer@mrcool.test',
+        subject: 'TAY Supply International Commerce',
+        text: 'Hello MRCOOL team, we would like to open a wholesale dealer account.',
+        messageId: '<sent-root-001@taysupply.com>',
+        sentAt: '2026-12-01T10:00:00.000Z',
+      }),
+    });
+    const sentRes = await outboundEmailRoute.POST(sentReq);
+    assert.equal(sentRes.status, 201);
+    const sentData = (await sentRes.json()) as { id: string; item: ReturnType<typeof listWebsiteSubmissions>[number] };
+    const threadId = sentData.id;
+
+    // Before reply: standalone outbound sits ONLY in Sent & Replied (not Inbox/Unread), and buildConversationMessages deduplicates root
+    assert.equal(matchesInboxFolder(sentData.item, 'sent'), true);
+    assert.equal(matchesInboxFolder(sentData.item, 'all'), false);
+    assert.equal(matchesInboxFolder(sentData.item, 'unread'), false);
+    assert.equal(buildConversationMessages(sentData.item).length, 1);
+
+    // Also add an unrelated newer inbound email so we verify lastActivityAt sorting brings our replied thread back to top!
+    ingestInboundWebsiteEmail({
+      brandId: 'taysupply',
+      from: 'other@example.test',
+      to: 'info@taysupply.com',
+      subject: 'Unrelated middle inquiry',
+      text: 'Checking availability.',
+      messageId: '<middle-other@example.test>',
+      receivedAt: '2026-12-02T10:00:00.000Z',
+    });
+
+    // 2. Supplier REPLIES via POST /api/admin/inbound-email with In-Reply-To referencing our sent Message-ID + clean PDF attachment
+    const cleanPdfBuf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n', 'utf8');
+    const inboundReplyReq = new Request('https://tayco.llc/api/admin/inbound-email', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer thread-webhook-secret-999',
+      },
+      body: JSON.stringify({
+        brandId: 'taysupply',
+        from: 'dealer@mrcool.test',
+        fromName: 'MRCOOL Dealer Desk',
+        to: 'vendors@taysupply.com',
+        subject: 'Re: TAY Supply International Commerce',
+        text: 'Thanks for reaching out! Attached is our wholesale dealer application PDF.',
+        messageId: '<supplier-reply-002@mrcool.test>',
+        inReplyTo: '<sent-root-001@taysupply.com>',
+        references: '<sent-root-001@taysupply.com>',
+        receivedAt: '2026-12-03T09:00:00.000Z',
+        attachments: [
+          {
+            filename: 'MRCOOL-Dealer-App.pdf',
+            contentType: 'application/pdf',
+            contentBase64: cleanPdfBuf.toString('base64'),
+          },
+        ],
+      }),
+    });
+    const inboundReplyRes = await inboundEmailRoute.POST(inboundReplyReq);
+    assert.equal(inboundReplyRes.status, 201);
+    const inboundReplyData = (await inboundReplyRes.json()) as {
+      id: string;
+      attachedToSubmissionId: string | null;
+      item: ReturnType<typeof listWebsiteSubmissions>[number];
+    };
+
+    // Must chain onto the ORIGINAL sent thread (NO separate disconnected submission created!)
+    assert.equal(inboundReplyData.id, threadId);
+    assert.equal(inboundReplyData.attachedToSubmissionId, threadId);
+    assert.equal(inboundReplyData.item.status, 'unread');
+    assert.equal(hasInboundMessages(inboundReplyData.item), true);
+    assert.equal(hasOutboundMessages(inboundReplyData.item), true);
+    assert.equal(matchesInboxFolder(inboundReplyData.item, 'all'), true);
+    assert.equal(matchesInboxFolder(inboundReplyData.item, 'unread'), true);
+    assert.equal(matchesInboxFolder(inboundReplyData.item, 'sent'), true);
+
+    const msgsAfterFirstReply = buildConversationMessages(inboundReplyData.item);
+    assert.equal(msgsAfterFirstReply.length, 2);
+    assert.equal(msgsAfterFirstReply[0].direction, 'outbound');
+    assert.equal(msgsAfterFirstReply[1].direction, 'inbound');
+    assert.equal(msgsAfterFirstReply[1].fromEmail, 'dealer@mrcool.test');
+    assert.equal(getThreadLastActivityAt(inboundReplyData.item), '2026-12-03T09:00:00.000Z');
+
+    // Thread must jump to #1 in listWebsiteSubmissions because lastActivityAt (Dec 3) > middle email (Dec 2)
+    const listed = listWebsiteSubmissions(adminActor);
+    assert.equal(listed.length, 2);
+    assert.equal(listed[0].id, threadId);
+
+    // Clean PDF attachment attached to chained inbound reply MUST be downloadable via attachment route
+    const replyAttId = msgsAfterFirstReply[1].attachments?.[0]?.id;
+    assert.ok(replyAttId, 'Expected stored attachment ID on chained inbound reply');
+    const dlReq = new Request(
+      `https://tayco.llc/api/admin/submissions/attachments/${threadId}/${replyAttId}`,
+      { method: 'GET', headers: { cookie: sessionCookie } },
+    );
+    const dlRes = await attachmentDownloadRoute.GET(dlReq as never, {
+      params: Promise.resolve({ submissionId: threadId, attachmentId: replyAttId }),
+    });
+    assert.equal(dlRes.status, 200);
+    const dlBytes = Buffer.from(await dlRes.arrayBuffer());
+    assert.equal(dlBytes.toString('utf8'), cleanPdfBuf.toString('utf8'));
+
+    // 3. Admin replies again from portal -> SMTP headers MUST set In-Reply-To to <supplier-reply-002@mrcool.test> and include BOTH IDs in References!
+    const adminReplyReq = new Request('https://tayco.llc/api/admin/submissions', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://tayco.llc',
+        cookie: sessionCookie,
+      },
+      body: JSON.stringify({
+        mode: 'reply',
+        id: threadId,
+        brandId: 'taysupply',
+        fromEmail: 'vendors@taysupply.com',
+        to: 'dealer@mrcool.test',
+        subject: 'Re: TAY Supply International Commerce',
+        body: 'Received the PDF, sending back our signed W-9 and resale certificate today.',
+      }),
+    });
+    const adminReplyRes = await submissionsRoute.POST(adminReplyReq as never);
+    assert.equal(adminReplyRes.status, 200);
+    assert.equal(smtp.captured.length, 1);
+    const rawSmtp = smtp.captured[0].rawData;
+    assert.match(rawSmtp, /In-Reply-To:\s*<supplier-reply-002@mrcool\.test>/i);
+    assert.match(
+      rawSmtp,
+      /References:\s*<sent-root-001@taysupply\.com>\s+<supplier-reply-002@mrcool\.test>/i,
+    );
+
+    // 4. Supplier replies again WITHOUT In-Reply-To/References (Re: subject + exact counterparty fallback)
+    const fallbackReply = ingestInboundWebsiteEmail({
+      brandId: 'taysupply',
+      from: 'dealer@mrcool.test',
+      fromName: 'MRCOOL Dealer Desk',
+      to: 'vendors@taysupply.com',
+      subject: 'RE: TAY Supply International Commerce',
+      text: 'Awesome, account approved! Here is your wholesale portal link.',
+      messageId: '<supplier-reply-004-no-irt@mrcool.test>',
+      receivedAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    assert.equal(fallbackReply.id, threadId);
+    assert.equal(fallbackReply.attachedToSubmissionId, threadId);
+    const fourTurnMsgs = buildConversationMessages(fallbackReply);
+    assert.equal(fourTurnMsgs.length, 4);
+    assert.deepEqual(
+      fourTurnMsgs.map((m) => m.direction),
+      ['outbound', 'inbound', 'outbound', 'inbound'],
+    );
+
+    // Verify folder counts reflect the unified 2-way thread in BOTH Inbox and Sent & Replied
+    const folderCounts = computeInboxFolderCounts(listWebsiteSubmissions(adminActor));
+    assert.equal(folderCounts.all, 2);
+    assert.equal(folderCounts.sent, 1);
+
+    // 4b. Quarantine escalation on chained inbound reply: malicious PDF reply attached to a clean sent thread MUST escalate verdict & block download (403)
+    const maliciousPdfBuf = Buffer.from(
+      '%PDF-1.4\n1 0 obj\n<< /Type /Catalog /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >>\nendobj\n%%EOF\n',
+      'utf8',
+    );
+    const badReplyReq = new Request('https://tayco.llc/api/admin/inbound-email', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer thread-webhook-secret-999',
+      },
+      body: JSON.stringify({
+        brandId: 'taysupply',
+        from: 'dealer@mrcool.test',
+        fromName: 'MRCOOL Dealer Desk',
+        to: 'vendors@taysupply.com',
+        subject: 'Re: TAY Supply International Commerce',
+        text: 'Please open the attached invoice.',
+        messageId: '<supplier-reply-005-badpdf@mrcool.test>',
+        inReplyTo: '<supplier-reply-004-no-irt@mrcool.test>',
+        receivedAt: new Date(Date.now() + 120_000).toISOString(),
+        attachments: [
+          {
+            filename: 'Invoice.pdf',
+            contentType: 'application/pdf',
+            contentBase64: maliciousPdfBuf.toString('base64'),
+          },
+        ],
+      }),
+    });
+    const badReplyRes = await inboundEmailRoute.POST(badReplyReq);
+    assert.equal(badReplyRes.status, 201);
+    const badReplyData = (await badReplyRes.json()) as {
+      id: string;
+      attachedToSubmissionId: string | null;
+      item: ReturnType<typeof listWebsiteSubmissions>[number];
+    };
+    assert.equal(badReplyData.id, threadId);
+    assert.equal(badReplyData.attachedToSubmissionId, threadId);
+    assert.equal(badReplyData.item.threatAssessment.verdict, 'quarantined');
+    assert.equal(matchesInboxFolder(badReplyData.item, 'threats'), true);
+    const badAttId = badReplyData.item.replies.at(-1)?.attachments?.[0]?.id;
+    assert.ok(badAttId);
+    const blockedDlReq = new Request(
+      `https://tayco.llc/api/admin/submissions/attachments/${threadId}/${badAttId}`,
+      { method: 'GET', headers: { cookie: sessionCookie } },
+    );
+    const blockedDlRes = await attachmentDownloadRoute.GET(blockedDlReq as never, {
+      params: Promise.resolve({ submissionId: threadId, attachmentId: badAttId }),
+    });
+    assert.equal(blockedDlRes.status, 403);
+
+    // 5. Retroactive DB consolidation test: simulate legacy already-split rows in SQLite with real distinct encrypted payloads and verify consolidateSplitEmailThreads merges them idempotently!
+    const db = database();
+    const legacyParentRes = await outboundEmailRoute.POST(
+      new Request('https://tayco.llc/api/admin/outbound-email', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer thread-webhook-secret-999',
+        },
+        body: JSON.stringify({
+          brandId: 'taysupply',
+          from: 'vendors@taysupply.com',
+          fromName: 'TaySupply Vendors',
+          to: 'sales@promarine.test',
+          subject: 'Pro Marine Dealer Account',
+          text: 'Original sent inquiry to Pro Marine.',
+          messageId: '<legacy-sent-pm-1@taysupply.com>',
+          sentAt: '2026-11-28T08:00:00.000Z',
+        }),
+      }),
+    );
+    assert.equal(legacyParentRes.status, 201);
+    const legacyParentId = ((await legacyParentRes.json()) as { id: string }).id;
+
+    // Ingest two separate standalone inbound rows (without inReplyTo so they stay split initially), then backfill their legacy in_reply_to headers directly in SQLite as they existed pre-fix
+    const legacyChild1 = ingestInboundWebsiteEmail({
+      brandId: 'taysupply',
+      from: 'sales@promarine.test',
+      fromName: 'Pro Marine',
+      to: 'vendors@taysupply.com',
+      subject: 'Pro Marine Dealer Account',
+      text: 'First inbound reply from Pro Marine.',
+      messageId: '<legacy-reply-pm-2@promarine.test>',
+      receivedAt: '2026-11-28T12:00:00.000Z',
+    });
+    const legacyChild2 = ingestInboundWebsiteEmail({
+      brandId: 'taysupply',
+      from: 'sales@promarine.test',
+      fromName: 'Pro Marine',
+      to: 'vendors@taysupply.com',
+      subject: 'Pro Marine Dealer Account',
+      text: 'Second follow-up from Pro Marine.',
+      messageId: '<legacy-reply-pm-3@promarine.test>',
+      receivedAt: '2026-11-28T15:00:00.000Z',
+    });
+    const legacyChild1Id = legacyChild1.id;
+    const legacyChild2Id = legacyChild2.id;
+    assert.notEqual(legacyChild1Id, legacyParentId);
+    assert.notEqual(legacyChild2Id, legacyParentId);
+
+    db.prepare('UPDATE website_submissions SET in_reply_to=?, is_starred=1 WHERE id=?').run(
+      '<legacy-sent-pm-1@taysupply.com>',
+      legacyChild1Id,
+    );
+    db.prepare('UPDATE website_submissions SET in_reply_to=? WHERE id=?').run(
+      '<legacy-reply-pm-2@promarine.test>',
+      legacyChild2Id,
+    );
+
+    const merged = consolidateSplitEmailThreads(db);
+    assert.equal(merged, 2);
+
+    // Must be idempotent on re-run
+    assert.equal(consolidateSplitEmailThreads(db), 0);
+
+    const consolidated = getWebsiteSubmissionById(adminActor, legacyParentId);
+    assert.ok(consolidated);
+    assert.equal(consolidated.status, 'unread');
+    assert.equal(consolidated.isStarred, true);
+    assert.equal(getWebsiteSubmissionById(adminActor, legacyChild1Id), null);
+    assert.equal(getWebsiteSubmissionById(adminActor, legacyChild2Id), null);
+    const consolidatedMsgs = buildConversationMessages(consolidated);
+    assert.equal(consolidatedMsgs.length, 3);
+    assert.deepEqual(
+      consolidatedMsgs.map((m) => m.direction),
+      ['outbound', 'inbound', 'inbound'],
+    );
+  } finally {
+    await smtp.close();
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Windows SQLite file handles may stay open until process exit
+    }
+  }
 });

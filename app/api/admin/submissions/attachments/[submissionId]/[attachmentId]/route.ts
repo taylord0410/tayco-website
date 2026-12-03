@@ -44,13 +44,26 @@ export async function GET(
       throw new ErpError(404, 'Submission not found.');
     }
 
-    const attachment = (submission.attachments || []).find((entry) => entry.id === cleanAttachmentId);
+    let attachment = (submission.attachments || []).find((entry) => entry.id === cleanAttachmentId);
+    let owningQuarantined = Boolean(submission.threatAssessment?.blockDownload);
+
+    if (!attachment) {
+      for (const reply of submission.replies || []) {
+        const match = (reply.attachments || []).find((entry) => entry.id === cleanAttachmentId);
+        if (match) {
+          attachment = match;
+          owningQuarantined = reply.securityScan?.verdict === 'quarantined';
+          break;
+        }
+      }
+    }
+
     if (!attachment) {
       throw new ErpError(404, 'Attachment not found.');
     }
 
     if (
-      submission.threatAssessment?.blockDownload ||
+      owningQuarantined ||
       attachment.quarantined ||
       attachment.downloadable === false ||
       attachment.securityScan?.verdict === 'quarantined'
