@@ -1766,6 +1766,14 @@ function toShortWorkName(title: string): string {
   return clean || title.slice(0, 40).trim();
 }
 
+function formatMobileStageLabel(badge?: string, idx = 0): string {
+  if (!badge) return `0${idx + 1}`;
+  if (/prep/i.test(badge)) return "01 · Prep";
+  if (/install|work/i.test(badge)) return "02 · Install";
+  if (/finish|complet|done/i.test(badge)) return "03 · Finish";
+  return badge;
+}
+
 export function PropertyWalkthroughStudioModal({
   property,
   initialStepIndex = 0,
@@ -1994,9 +2002,10 @@ export function PropertyWalkthroughStudioModal({
               {activeStageBadge ? (
                 <span
                   translate="no"
-                  className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider bg-[#F3D37A]/15 text-[#F3D37A] border border-[#F3D37A]/35 truncate"
+                  className="px-2 sm:px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider bg-[#F3D37A]/15 text-[#F3D37A] border border-[#F3D37A]/35 shrink-0 whitespace-nowrap"
                 >
-                  {activeStageBadge}
+                  <span className="hidden sm:inline">{activeStageBadge}</span>
+                  <span className="sm:hidden">{formatMobileStageLabel(activeStageBadge, activeStopIdx)}</span>
                 </span>
               ) : null}
             </div>
@@ -2212,7 +2221,7 @@ export function PropertyWalkthroughStudioModal({
                       type="button"
                       aria-pressed={isCurrentStage}
                       onClick={() => handleStepChange(idx)}
-                      className="rounded-xl border p-1.5 flex items-center gap-2.5 text-left transition-all cursor-pointer"
+                      className="rounded-xl border p-1 sm:p-1.5 flex items-center gap-1 sm:gap-2.5 text-left transition-all cursor-pointer min-w-0"
                       style={{
                         background: isCurrentStage
                           ? "rgba(27, 58, 107, 0.65)"
@@ -2222,7 +2231,7 @@ export function PropertyWalkthroughStudioModal({
                           : "rgba(201, 168, 76, 0.25)",
                       }}
                     >
-                      <div className="relative w-12 sm:w-16 aspect-[3/2] rounded-lg overflow-hidden shrink-0">
+                      <div className="relative w-8 sm:w-16 aspect-[3/2] rounded-lg overflow-hidden shrink-0">
                         <ProtectedImage
                           src={thumbSrc}
                           auditIgnore={true}
@@ -2232,12 +2241,13 @@ export function PropertyWalkthroughStudioModal({
                       </div>
                       <span
                         translate="no"
-                        className="text-[10px] sm:text-xs font-mono font-bold leading-tight truncate"
+                        className="text-[9px] sm:text-xs font-mono font-bold leading-tight whitespace-nowrap sm:truncate"
                         style={{
                           color: isCurrentStage ? "#F3D37A" : "#CBD5E1",
                         }}
                       >
-                        {st.stageBadge ?? `Stage ${idx + 1}`}
+                        <span className="hidden sm:inline">{st.stageBadge ?? `Stage ${idx + 1}`}</span>
+                        <span className="sm:hidden">{formatMobileStageLabel(st.stageBadge, idx)}</span>
                       </span>
                     </button>
                   );

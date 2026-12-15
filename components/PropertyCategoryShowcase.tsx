@@ -2041,7 +2041,7 @@ export function PropertyCategoryPageView({
                     >
                       <SpecialtyVectorIcon
                         specialtyId={spec.specialtyId}
-                        className="w-3.5 h-3.5 shrink-0 text-[#F3D37A]"
+                        className={`w-3.5 h-3.5 shrink-0 ${isSelected ? "text-[#050A14]" : "text-[#F3D37A]"}`}
                       />
                       <span>{spec.specialtyLabel}</span>
                     </button>

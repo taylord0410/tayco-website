@@ -90,11 +90,11 @@ export const PROPERTY_CATEGORIES: readonly PropertyCategoryMeta[] = [
     order: "01",
     label: "Single-Family Homes",
     shortLabel: "Single-Family",
-    eyebrow: "MARKET 01 · Detached HOMES",
+    eyebrow: "MARKET 01 · DETACHED HOMES",
     headline: "Single-Family Homes",
     serifAccent: "Services & Projects.",
     subtitle:
-      "Roofing, Siding, Framing, Drywall, Flooring, Concrete, Stone & Custom Carpentry for Single-Family Residences.",
+      "All 13 Specialties — Roofing, Siding, Framing, Insulation, Drywall, Painting, Flooring, Windows & Doors, Concrete, Masonry, Carpentry, Demolition & General Construction.",
     description:
       "Thirteen specialties from roofing to general construction, plus a gallery of completed single-family residences.",
     heroImage: "/curated/hero/res-cedar-deck-home.jpg",
@@ -104,7 +104,7 @@ export const PROPERTY_CATEGORIES: readonly PropertyCategoryMeta[] = [
     ],
     totalAvailableBadge: "13 Specialties · 6 Homes",
     typicalSqftRange: "2,650 – 4,400 Sq. Ft.",
-    typicalConfigLabel: "Roofing · Siding · FRAMING · Drywall · FLOORING · CONCRETE · Stone",
+    typicalConfigLabel: "13 Trades · Envelope · Structural · Interiors · Turnkey",
     csiDivisions: "CSI DIV 03 · 04 · 06 · 07 · 08 · 09",
     accentColor: "#B32B2B",
     ctaLabel: "Explore Single-Family Services & Projects",
@@ -118,7 +118,7 @@ export const PROPERTY_CATEGORIES: readonly PropertyCategoryMeta[] = [
     headline: "Multifamily",
     serifAccent: "Services & Projects.",
     subtitle:
-      "Roofing, Siding, Framing, Drywall, Flooring, Concrete, Stone & Unit Finishes for Multifamily Developments.",
+      "All 13 Specialties — Roofing, Siding, Framing, Insulation, Drywall, Painting, Flooring, Windows & Doors, Concrete, Masonry, Carpentry, Demolition & General Construction for Multifamily Developments.",
     description:
       "Multi-unit envelopes, acoustic corridors and turnkey unit interiors across thirteen specialties.",
     heroImage: "/curated/properties/duplex-01-brick-cedar-asymmetric.jpg",
@@ -128,7 +128,7 @@ export const PROPERTY_CATEGORIES: readonly PropertyCategoryMeta[] = [
     ],
     totalAvailableBadge: "13 Specialties · 6 Projects",
     typicalSqftRange: "3,600 – 45,000+ Sq. Ft.",
-    typicalConfigLabel: "Roofing · Siding · FRAMING · Drywall · FLOORING · CONCRETE · Stone",
+    typicalConfigLabel: "13 Trades · Envelope · Structural · Interiors · Turnkey",
     csiDivisions: "CSI DIV 03 · 04 · 06 · 07 · 08 · 09",
     accentColor: "#B32B2B",
     ctaLabel: "Explore Multifamily Services & Projects",
@@ -142,7 +142,7 @@ export const PROPERTY_CATEGORIES: readonly PropertyCategoryMeta[] = [
     headline: "Townhomes",
     serifAccent: "Services & Projects.",
     subtitle:
-      "Roofing, Siding, Framing, Drywall, Flooring, Concrete, Stone & Custom Millwork for Attached Townhome Communities.",
+      "All 13 Specialties — Roofing, Siding, Framing, Insulation, Drywall, Painting, Flooring, Windows & Doors, Concrete, Masonry, Carpentry, Demolition & General Construction for Attached Townhomes.",
     description:
       "Fire-rated party walls, brick facades and white-oak stair packages built for townhome living.",
     heroImage: "/curated/properties/townhouse-02-corner-masonry-cedar-row.jpg",
@@ -152,7 +152,7 @@ export const PROPERTY_CATEGORIES: readonly PropertyCategoryMeta[] = [
     ],
     totalAvailableBadge: "13 Specialties · 6 Row Developments",
     typicalSqftRange: "2,250 – 3,300 Sq. Ft. / Unit",
-    typicalConfigLabel: "Roofing · Siding · FRAMING · Drywall · FLOORING · CONCRETE · Stone",
+    typicalConfigLabel: "13 Trades · Envelope · Structural · Interiors · Turnkey",
     csiDivisions: "CSI DIV 03 · 04 · 06 · 07 · 08 · 09",
     accentColor: "#B32B2B",
     ctaLabel: "Explore Townhome Services & Projects",
@@ -162,11 +162,11 @@ export const PROPERTY_CATEGORIES: readonly PropertyCategoryMeta[] = [
     order: "04",
     label: "Commercial",
     shortLabel: "Commercial",
-    eyebrow: "MARKET 04 · Architectural, OFFICE, RETAIL & INDUSTRIAL",
+    eyebrow: "MARKET 04 · ARCHITECTURAL, OFFICE, RETAIL & INDUSTRIAL",
     headline: "Commercial",
     serifAccent: "Services & Projects.",
     subtitle:
-      "Commercial Roofing, Cladding, Structural Steel Framing, Commercial Drywall, Flooring, Concrete, Stone & Tenant Buildouts.",
+      "All 13 Specialties — Commercial Roofing, Cladding, Steel Framing, Insulation, Drywall, Painting, Flooring, Storefront Windows & Doors, Concrete, Masonry, Millwork, Demolition & Turnkey Buildouts.",
     description:
       "Curtain wall, structural steel and polished interiors delivered for commercial properties.",
     heroImage: "/curated/properties/mkt-com-roofing-greenroof.jpg",
@@ -176,7 +176,7 @@ export const PROPERTY_CATEGORIES: readonly PropertyCategoryMeta[] = [
     ],
     totalAvailableBadge: "13 Specialties · 6 Facilities",
     typicalSqftRange: "14,500 – 64,000 Sq. Ft.",
-    typicalConfigLabel: "Architectural Roofing · FRAMING · Drywall · FLOORING · CONCRETE · Stone",
+    typicalConfigLabel: "13 Trades · Envelope · Steel & Concrete · Storefront · Buildouts",
     csiDivisions: "CSI DIV 03 · 04 · 05 · 07 · 08 · 09 · 26",
     accentColor: "#B32B2B",
     ctaLabel: "Explore Commercial Services & Projects",
@@ -1933,7 +1933,7 @@ export const MARKET_SPECIALTIES_BY_CATEGORY: Readonly<
         },
         {
           src: "/curated/properties/townhouse-04-chicago-endunit-brick.jpg",
-          label: "End-Unit Architectural Cladding, Bay Trim & Entry Canopy",
+          label: "End-Unit Brick Envelope, Limestone Trim & Stepped Parapet",
         },
       ],
     },
@@ -2053,7 +2053,7 @@ export const MARKET_SPECIALTIES_BY_CATEGORY: Readonly<
       triptych: [
         {
           src: "/curated/properties/interior-townhouse-rooftop-terrace.jpg",
-          label: "Rooftop Terrace Porcelain Pavers & Concrete Fire Table",
+          label: "Rooftop Terrace Porcelain Pedestal Pavers & Pergola Kitchen",
         },
         {
           src: "/curated/properties/mkt-twn-concrete-stone.jpg",
@@ -2651,7 +2651,7 @@ export const MARKET_SPECIALTIES_BY_CATEGORY: Readonly<
       specialtyGroup: "envelope",
       specialtyLabel: "Windows & Doors",
       title: "Windows & Doors",
-      subtitle: "Aluminum Storefront Framing, Double Glass Entries & canopies",
+      subtitle: "Aluminum Storefront Framing, Double Glass Entries & Canopies",
       csiDivision: "CSI DIV 08 · STOREFRONT & ENTRANCES",
       summary:
         "Street-level thermally broken aluminum storefront systems, insulated glass transoms, steel canopies and heavy-duty double entry doors.",

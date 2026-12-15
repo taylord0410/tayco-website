@@ -30,8 +30,8 @@ export const PHOTO_SPECIALTY: Record<string, MarketSpecialtyId> = {
   "/curated/commercial/com_01_1.jpg": "carpentry",
   "/curated/commercial/com-retail-fitout-shelving.jpg": "carpentry",
   "/curated/commercial/cx_y3.jpg": "carpentry",
-  // Commercial — Site Preparation -> Concrete
-  "/curated/magazine/revista_ex_sp_demo.jpg": "concrete",
+  // Commercial — Site Preparation -> Demolition / Concrete
+  "/curated/magazine/revista_ex_sp_demo.jpg": "demolition",
   "/curated/magazine/revista_ex_ex_mass.jpg": "concrete",
   "/curated/magazine/revista_ex_ex_found.jpg": "concrete",
   // Commercial — Foundations & Concrete
@@ -81,13 +81,13 @@ export const PHOTO_SPECIALTY: Record<string, MarketSpecialtyId> = {
   // Residential — Drywall & Painting
   "/curated/residential/sf-drywall-level5-living.jpg": "drywall",
   "/curated/magazine/revista_in_05_a.jpg": "drywall",
-  "/curated/residential/sf-interior-painting-bedroom.jpg": "drywall",
+  "/curated/residential/sf-interior-painting-bedroom.jpg": "painting",
   "/curated/properties/mkt-mf-drywall.jpg": "drywall",
   "/curated/properties/interior-duplex-brick-living.jpg": "drywall",
   "/work/drywall_multifamily.jpg": "drywall",
   "/curated/properties/mkt-twn-drywall-gallery.jpg": "drywall",
   "/curated/properties/mkt-twn-framing-drywall.jpg": "drywall",
-  "/work/painting_townhomes.jpg": "drywall",
+  "/work/painting_townhomes.jpg": "painting",
 
   // Residential — Carpentry
   "/curated/pairs/div03_02_despues.jpg": "carpentry",

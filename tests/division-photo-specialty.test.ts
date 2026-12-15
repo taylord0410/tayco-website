@@ -27,8 +27,8 @@ test('the photos the HUB assigned by hand stay where she put them', () => {
     '/curated/capabilities/fire-steel-ibeam.jpg': 'framing',
     '/curated/pairs/div04_03_antes.jpg': 'roofing',
     '/curated/commercial/com-water-mitigation-office.jpg': 'drywall',
-    // Commercial site preparation
-    '/curated/magazine/revista_ex_sp_demo.jpg': 'concrete',
+    // Commercial site preparation (Selective demolition updated after 13-specialty expansion)
+    '/curated/magazine/revista_ex_sp_demo.jpg': 'demolition',
     '/curated/magazine/revista_ex_ex_mass.jpg': 'concrete',
     '/curated/magazine/revista_ex_ex_found.jpg': 'concrete',
     // Commercial property programs
