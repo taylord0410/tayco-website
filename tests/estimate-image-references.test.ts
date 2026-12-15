@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
-import { receive } from '../app/api/submission';
+import { receive, resetSubmissionRateLimitsForTests } from '../app/api/submission';
 import catalog from '../lib/reference-image-catalog.json';
 import { resolveReferenceImages, restoreReferenceDraft, referenceForSource } from '../lib/reference-images';
 import { database, listWebsiteSubmissions } from '../lib/erp';
@@ -59,6 +59,7 @@ test('HTTP estimate submission persists canonical references in the encrypted ad
     assert.equal((await send({ ...payload, referenceImageIds: Array(13).fill(images[0].id) }, 'overlimit')).status, 422);
     assert.equal((await send({ ...payload, referenceImages: [{ src: 'https://attacker.example/image.jpg' }] }, 'injected')).status, 422);
     assert.equal(listWebsiteSubmissions(admin).length, 1, 'Rejected references must never become admin messages');
+    resetSubmissionRateLimitsForTests();
     assert.equal((await send({ ...payload, email: 'no-refs@example.test', referenceImageIds: [] }, 'without-images-request')).status, 201);
     assert.equal(listWebsiteSubmissions(admin).length, 2, 'Images are optional; the estimate form remains required');
   } finally {
