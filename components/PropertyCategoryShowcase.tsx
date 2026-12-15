@@ -153,6 +153,11 @@ export function getDivisionExtraSpecialtyFrames(
     concrete: [],
     stone: [],
     carpentry: [],
+    insulation: [],
+    demolition: [],
+    painting: [],
+    "windows-doors": [],
+    "general-construction": [],
   };
   const seen = new Set<string>();
   const trades =
@@ -318,6 +323,91 @@ function SpecialtyVectorIcon({
           <path d="M14 10v4" />
           <path d="M8 14v5" />
           <path d="M16 14v5" />
+        </svg>
+      );
+    case "insulation":
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={className}
+          aria-hidden="true"
+        >
+          <rect x="4" y="4" width="16" height="16" rx="2" />
+          <path d="M8 7c2 0 2 2 4 2s2-2 4-2" />
+          <path d="M8 12c2 0 2 2 4 2s2-2 4-2" />
+          <path d="M8 17c2 0 2-2 4-2s2 2 4 2" />
+        </svg>
+      );
+    case "demolition":
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={className}
+          aria-hidden="true"
+        >
+          <path d="M14 4 20 10l-3 3-6-6 3-3Z" />
+          <path d="M13 7 4 16l2 2 9-9" />
+          <path d="M5 20h14" />
+        </svg>
+      );
+    case "painting":
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={className}
+          aria-hidden="true"
+        >
+          <rect x="4" y="4" width="13" height="6" rx="1.5" />
+          <path d="M17 7h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-7v7" />
+        </svg>
+      );
+    case "windows-doors":
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={className}
+          aria-hidden="true"
+        >
+          <rect x="4" y="4" width="16" height="16" rx="1.5" />
+          <path d="M12 4v16" />
+          <path d="M4 12h16" />
+        </svg>
+      );
+    case "general-construction":
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={className}
+          aria-hidden="true"
+        >
+          <path d="M3 10 12 4l9 6v10H3V10Z" />
+          <path d="M9 20v-6h6v6" />
+          <path d="M8 10h8" />
         </svg>
       );
     default:
@@ -1319,7 +1409,7 @@ export function LandingPropertyCategoriesSection() {
                 <div className="home-market-panel p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4 text-left">
                   <MobileScrollableSpecialtyStrip
                     desktopBreakpoint="md"
-                    className="flex flex-nowrap overflow-x-auto tayco-no-scrollbar items-center gap-1.5 max-w-full py-0.5 pr-3 md:pr-0 md:grid md:grid-cols-4 md:overflow-visible"
+                    className="flex flex-nowrap overflow-x-auto tayco-no-scrollbar items-center gap-1.5 max-w-full py-0.5 pr-3 md:pr-0 md:flex-wrap md:justify-center md:overflow-visible"
                   >
                     {marketSpecialties.map((spec) => (
                       <button
@@ -1335,7 +1425,7 @@ export function LandingPropertyCategoriesSection() {
                             );
                           }
                         }}
-                        className="inline-flex shrink-0 md:w-full md:justify-center whitespace-nowrap min-h-[34px] items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#070E1A]/90 border border-[#C9A84C]/40 hover:border-[#F3D37A] hover:bg-[#0F2040] text-xs font-semibold text-slate-100 transition-all cursor-pointer"
+                        className="inline-flex shrink-0 md:justify-center whitespace-nowrap min-h-[34px] items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#070E1A]/90 border border-[#C9A84C]/40 hover:border-[#F3D37A] hover:bg-[#0F2040] text-xs font-semibold text-slate-100 transition-all cursor-pointer"
                       >
                         <SpecialtyVectorIcon
                           specialtyId={spec.specialtyId}
@@ -1922,10 +2012,10 @@ export function PropertyCategoryPageView({
                 Specialties
               </h2>
 
-              {/* Single Specialty Filter Strip (1 Single Horizontal Line on Desktop & Mobile) */}
+              {/* Specialty Filter Strip (2 balanced rows of 7 on desktop) */}
               <MobileScrollableSpecialtyStrip
                 desktopBreakpoint="lg"
-                className="flex flex-nowrap items-center justify-start lg:grid lg:grid-cols-9 gap-1.5 mt-5 w-full max-w-full overflow-x-auto lg:overflow-visible tayco-no-scrollbar py-1 pl-1 pr-3 lg:px-0"
+                className="flex flex-nowrap items-center justify-start lg:grid lg:grid-cols-7 gap-1.5 mt-5 w-full max-w-full overflow-x-auto lg:overflow-visible tayco-no-scrollbar py-1 pl-1 pr-3 lg:px-0"
                 role="group"
                 ariaLabel="Filter specialties"
               >
@@ -1960,8 +2050,8 @@ export function PropertyCategoryPageView({
               </MobileScrollableSpecialtyStrip>
             </div>
 
-            {/* 8 Specialty Multi-Photo Gallery Cards Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-7">
+            {/* 13 Specialty Multi-Photo Gallery Cards Grid (centered zero-hole flex layout) */}
+            <div className="flex flex-wrap justify-center gap-7">
               {filteredSpecialties.map((spec) => {
                 const divisionExtraFrames = activeCategory
                   ? getDivisionExtraSpecialtyFrames(activeCategory.slug)[
@@ -1969,22 +2059,26 @@ export function PropertyCategoryPageView({
                     ]
                   : undefined;
                 return (
-                  <MarketSpecialtyInteractiveCard
+                  <div
                     key={spec.id}
-                    service={spec}
-                    extraFrames={divisionExtraFrames}
-                    marketLabel={activeCategory.shortLabel}
-                    onOpenSpecialtyStudio={(specialtyId, stepIdx, solarHour) => {
-                      if (baseListings[0]) {
-                        openModal(
-                          baseListings[0],
-                          stepIdx,
-                          solarHour,
-                          specialtyId
-                        );
-                      }
-                    }}
-                  />
+                    className="w-full md:w-[calc(50%-0.875rem)]"
+                  >
+                    <MarketSpecialtyInteractiveCard
+                      service={spec}
+                      extraFrames={divisionExtraFrames}
+                      marketLabel={activeCategory.shortLabel}
+                      onOpenSpecialtyStudio={(specialtyId, stepIdx, solarHour) => {
+                        if (baseListings[0]) {
+                          openModal(
+                            baseListings[0],
+                            stepIdx,
+                            solarHour,
+                            specialtyId
+                          );
+                        }
+                      }}
+                    />
+                  </div>
                 );
               })}
             </div>

@@ -149,11 +149,11 @@ test('full-path night registry resolves approved pairs, rejects cross-folder bas
   assert.equal(approvedRoof.hasNightVariant, true);
   assert.equal(approvedRoof.nightReview, 'approved');
 
-  // 5. All 32 Single-Family, Multifamily, Townhomes & Commercial specialties select 3 coherent same-building stages (identical sequenceId) with approved night variants
+  // 5. All 52 Single-Family, Multifamily, Townhomes & Commercial specialties select 3 coherent same-building stages (identical sequenceId) with approved night variants
   for (const completedSlug of ['single-family', 'multifamily', 'townhomes', 'commercial'] as const) {
     const divExtras = getDivisionExtraSpecialtyFrames(completedSlug);
     const divSpecs = getMarketSpecialtiesByCategory(completedSlug);
-    assert.equal(divSpecs.length, 8);
+    assert.equal(divSpecs.length, 13);
     for (const spec of divSpecs) {
       const previews = selectSpecialtyCardPreviews(
         buildOrderedSpecialtyFrames(spec.triptych, divExtras[spec.specialtyId])

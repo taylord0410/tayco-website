@@ -253,7 +253,7 @@ test("Image-to-title concordance: residential division content excludes commerci
   }
 });
 
-test("4 Primary Markets (Single-Family Homes, Multifamily, Townhomes, Commercial) have 8 specialties each + verified Day/Night images", () => {
+test("4 Primary Markets (Single-Family Homes, Multifamily, Townhomes, Commercial) have 13 specialties each + verified Day/Night images", () => {
   assert.equal(PROPERTY_CATEGORIES.length, 4);
   assert.deepEqual(
     PROPERTY_CATEGORIES.map((c) => c.slug),
@@ -271,8 +271,8 @@ test("4 Primary Markets (Single-Family Homes, Multifamily, Townhomes, Commercial
   assert.equal(getPropertyCategoryBySlug("townhouses")?.slug, "townhomes");
   assert.equal(getPropertiesByCategory("multifamily").length, 6);
   assert.equal(getPropertiesByCategory("townhomes").length, 6);
-  assert.equal(getMarketSpecialtiesByCategory("multifamily").length, 8);
-  assert.equal(getMarketSpecialtiesByCategory("townhomes").length, 8);
+  assert.equal(getMarketSpecialtiesByCategory("multifamily").length, 13);
+  assert.equal(getMarketSpecialtiesByCategory("townhomes").length, 13);
 
   for (const cat of PROPERTY_CATEGORIES) {
     assertPublicImageExists(cat.heroImage, `Market Hero (${cat.slug})`);
@@ -288,12 +288,12 @@ test("4 Primary Markets (Single-Family Homes, Multifamily, Townhomes, Commercial
       );
     }
 
-    // Verify 8 Market-Specific Specialties (Roofing, Siding, Framing, Drywall, Flooring, Concrete, Stone, Carpentry/TI)
+    // Verify 13 Market-Specific Specialties (8 original + Insulation, Demolition, Painting, Windows & Doors, General Construction)
     const specialties = getMarketSpecialtiesByCategory(cat.slug);
     assert.equal(
       specialties.length,
-      8,
-      `Market "${cat.label}" (${cat.slug}) must have 8 specialty services`
+      13,
+      `Market "${cat.label}" (${cat.slug}) must have 13 specialty services`
     );
     assert.deepEqual(
       specialties.map((s) => s.specialtyId),
@@ -306,6 +306,11 @@ test("4 Primary Markets (Single-Family Homes, Multifamily, Townhomes, Commercial
         "concrete",
         "stone",
         "carpentry",
+        "insulation",
+        "demolition",
+        "painting",
+        "windows-doors",
+        "general-construction",
       ]
     );
     const marketSeenImages = new Set<string>();
@@ -330,8 +335,8 @@ test("4 Primary Markets (Single-Family Homes, Multifamily, Townhomes, Commercial
     }
     assert.equal(
       marketSeenImages.size,
-      24,
-      `Market "${cat.label}" must have 24 distinct images across its 8 specialty 3-step panels`
+      39,
+      `Market "${cat.label}" must have 39 distinct images across its 13 specialty 3-step panels`
     );
 
     const items = getPropertiesByCategory(cat.slug);
@@ -441,8 +446,8 @@ test("4 Primary Markets (Single-Family Homes, Multifamily, Townhomes, Commercial
   }
   assert.equal(
     globalSpecialtyImages.size,
-    96,
-    "All 96 specialty photo slots (4 markets × 8 specialties × 3 steps) must use 96 globally unique Day/Night image pairs"
+    156,
+    "All 156 specialty photo slots (4 markets × 13 specialties × 3 steps) must use 156 globally unique Day/Night image pairs"
   );
 
   const protectedImageContent = fs.readFileSync(
@@ -499,8 +504,8 @@ test("4 Primary Markets (Single-Family Homes, Multifamily, Townhomes, Commercial
       }
     }
   }
-  assert.equal(globalSpecialtyDayHashes.size, 96);
-  assert.equal(globalSpecialtyNightHashes.size, 96);
+  assert.equal(globalSpecialtyDayHashes.size, 156);
+  assert.equal(globalSpecialtyNightHashes.size, 156);
 
   // Verify 24/24 unique exterior SHA256 hashes across PROPERTY_LISTINGS
   const propertyExteriorHashes = new Set<string>();

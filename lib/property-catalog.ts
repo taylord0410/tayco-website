@@ -60,7 +60,12 @@ export type MarketSpecialtyId =
   | "flooring"
   | "concrete"
   | "stone"
-  | "carpentry";
+  | "carpentry"
+  | "insulation"
+  | "demolition"
+  | "painting"
+  | "windows-doors"
+  | "general-construction";
 
 export type MarketSpecialtyGroup = "envelope" | "structural" | "interiors";
 
@@ -91,13 +96,13 @@ export const PROPERTY_CATEGORIES: readonly PropertyCategoryMeta[] = [
     subtitle:
       "Roofing, Siding, Framing, Drywall, Flooring, Concrete, Stone & Custom Carpentry for Single-Family Residences.",
     description:
-      "Eight specialties from roofing to custom kitchens, plus a gallery of completed single-family residences.",
+      "Thirteen specialties from roofing to general construction, plus a gallery of completed single-family residences.",
     heroImage: "/curated/hero/res-cedar-deck-home.jpg",
     secondaryImages: [
       "/curated/obra/single-family/sf-siding-seq1-prep.jpg",
       "/curated/obra/single-family/sf-siding-seq1-install.jpg",
     ],
-    totalAvailableBadge: "8 Specialties · 6 Homes",
+    totalAvailableBadge: "13 Specialties · 6 Homes",
     typicalSqftRange: "2,650 – 4,400 Sq. Ft.",
     typicalConfigLabel: "Roofing · Siding · FRAMING · Drywall · FLOORING · CONCRETE · Stone",
     csiDivisions: "CSI DIV 03 · 04 · 06 · 07 · 08 · 09",
@@ -115,13 +120,13 @@ export const PROPERTY_CATEGORIES: readonly PropertyCategoryMeta[] = [
     subtitle:
       "Roofing, Siding, Framing, Drywall, Flooring, Concrete, Stone & Unit Finishes for Multifamily Developments.",
     description:
-      "Multi-unit envelopes, acoustic corridors and turnkey unit interiors across eight specialties.",
+      "Multi-unit envelopes, acoustic corridors and turnkey unit interiors across thirteen specialties.",
     heroImage: "/curated/properties/duplex-01-brick-cedar-asymmetric.jpg",
     secondaryImages: [
       "/curated/obra/multifamily/mf-siding-seq1-prep.jpg",
       "/curated/obra/multifamily/mf-siding-seq1-install.jpg",
     ],
-    totalAvailableBadge: "8 Specialties · 6 Projects",
+    totalAvailableBadge: "13 Specialties · 6 Projects",
     typicalSqftRange: "3,600 – 45,000+ Sq. Ft.",
     typicalConfigLabel: "Roofing · Siding · FRAMING · Drywall · FLOORING · CONCRETE · Stone",
     csiDivisions: "CSI DIV 03 · 04 · 06 · 07 · 08 · 09",
@@ -145,7 +150,7 @@ export const PROPERTY_CATEGORIES: readonly PropertyCategoryMeta[] = [
       "/curated/obra/townhomes/tw-siding-seq1-prep.jpg",
       "/curated/obra/townhomes/tw-siding-seq1-install.jpg",
     ],
-    totalAvailableBadge: "8 Specialties · 6 Row Developments",
+    totalAvailableBadge: "13 Specialties · 6 Row Developments",
     typicalSqftRange: "2,250 – 3,300 Sq. Ft. / Unit",
     typicalConfigLabel: "Roofing · Siding · FRAMING · Drywall · FLOORING · CONCRETE · Stone",
     csiDivisions: "CSI DIV 03 · 04 · 06 · 07 · 08 · 09",
@@ -169,7 +174,7 @@ export const PROPERTY_CATEGORIES: readonly PropertyCategoryMeta[] = [
       "/curated/obra/commercial/com-roofing-seq1-prep.jpg",
       "/curated/obra/commercial/com-roofing-seq1-install.jpg",
     ],
-    totalAvailableBadge: "8 Specialties · 6 Facilities",
+    totalAvailableBadge: "13 Specialties · 6 Facilities",
     typicalSqftRange: "14,500 – 64,000 Sq. Ft.",
     typicalConfigLabel: "Architectural Roofing · FRAMING · Drywall · FLOORING · CONCRETE · Stone",
     csiDivisions: "CSI DIV 03 · 04 · 05 · 07 · 08 · 09 · 26",
@@ -1288,6 +1293,166 @@ export const MARKET_SPECIALTIES_BY_CATEGORY: Readonly<
         },
       ],
     },
+    {
+      id: "sfh-spec-insulation",
+      code: "SFH-INSU",
+      market: "single-family",
+      specialtyId: "insulation",
+      specialtyGroup: "envelope",
+      specialtyLabel: "Insulation",
+      title: "Insulation",
+      subtitle: "Mineral Wool Batt Assemblies, Air Sealing & Vapor Control",
+      csiDivision: "CSI DIV 07 · THERMAL & AIR BARRIERS",
+      summary:
+        "High-density mineral wool cavity insulation, perimeter acoustic caulking and continuous vapor retarder membranes installed ahead of drywall.",
+      deliverables: [
+        "Mineral wool batt installation fitted tight around wiring and blocking",
+        "Perimeter air sealing at top plates, sills and rough window bucks",
+        "Continuous reinforced vapor control membrane across exterior framing",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/single-family/sf-insulation-seq1-prep.jpg",
+          label: "Exterior Stud Bays Prepped & Air Sealed Ahead of Insulation",
+        },
+        {
+          src: "/curated/obra/single-family/sf-insulation-seq1-install.jpg",
+          label: "High-Density Mineral Wool Cavity Fill & Foam Perimeter Sealing",
+        },
+        {
+          src: "/curated/properties/sf-insulation-seq1-finish.jpg",
+          label: "Continuous Insulated Exterior Envelope & Vapor Retarder Complete",
+        },
+      ],
+    },
+    {
+      id: "sfh-spec-demolition",
+      code: "SFH-DEMO",
+      market: "single-family",
+      specialtyId: "demolition",
+      specialtyGroup: "structural",
+      specialtyLabel: "Demolition",
+      title: "Demolition",
+      subtitle: "Selective Interior Gutting, Containment & Clean Structural Shell",
+      csiDivision: "CSI DIV 02 · SELECTIVE DEMOLITION",
+      summary:
+        "Protected selective gutting and debris removal that preserves load-bearing structure while preparing clean framing for rough mechanicals.",
+      deliverables: [
+        "Floor protection, dust containment barriers & utility isolation prep",
+        "Selective non-bearing partition, drywall & finish stripping",
+        "Clean swept structural stud shell & subfloor ready for trades",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/single-family/sf-demolition-seq1-prep.jpg",
+          label: "Protected Subfloor & Containment Setup Prior to Selective Gut",
+        },
+        {
+          src: "/curated/obra/single-family/sf-demolition-seq1-install.jpg",
+          label: "Selective Partition & Cabinetry Stripping Inside Kitchen Shell",
+        },
+        {
+          src: "/curated/properties/sf-demolition-seq1-finish.jpg",
+          label: "Clean Swept Structural Stud Frame Ready for Rough Trades",
+        },
+      ],
+    },
+    {
+      id: "sfh-spec-painting",
+      code: "SFH-PAIN",
+      market: "single-family",
+      specialtyId: "painting",
+      specialtyGroup: "interiors",
+      specialtyLabel: "Painting",
+      title: "Painting",
+      subtitle: "Fine-Finish Interior Wall Coatings, Primer Prep & Crisp Trim Enamel",
+      csiDivision: "CSI DIV 09 · ARCHITECTURAL COATINGS",
+      summary:
+        "Disciplined interior prep, uniform primer coats, smooth matte wall finishes and factory-smooth satin enamel trim work.",
+      deliverables: [
+        "Floor masking, drywall sanding & high-build stain-blocking primer coats",
+        "Multi-coat matte architectural wall color & cut-in transitions",
+        "Satin enamel baseboards, casings, doors & final quality inspection",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/single-family/sf-painting-seq1-prep.jpg",
+          label: "Masked Flooring, Crisp Tape Lines & Primed Living Room Walls",
+        },
+        {
+          src: "/curated/obra/single-family/sf-painting-seq1-install.jpg",
+          label: "Olive Architectural Wall Finish Cut Over Primed Surfaces",
+        },
+        {
+          src: "/curated/properties/sf-painting-seq1-finish.jpg",
+          label: "Finished Matte Olive Walls & Crisp White Baseboard Trim",
+        },
+      ],
+    },
+    {
+      id: "sfh-spec-windows-doors",
+      code: "SFH-WIND",
+      market: "single-family",
+      specialtyId: "windows-doors",
+      specialtyGroup: "envelope",
+      specialtyLabel: "Windows & Doors",
+      title: "Windows & Doors",
+      subtitle: "Casement Glazing Systems, Sill Flashing & Architectural Entry Doors",
+      csiDivision: "CSI DIV 08 · OPENINGS & GLAZING",
+      summary:
+        "Weathertight sill pan waterproofing, thermally broken casement windows and custom solid-oak entry door assemblies.",
+      deliverables: [
+        "Sill pan membranes, self-adhered flashing tape & rough opening prep",
+        "Plumb installation of black clad casement windows & entry frame",
+        "Sealed limestone trim, oak entry door & architectural glazing",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/single-family/sf-windows-doors-seq1-prep.jpg",
+          label: "Sill Pan Membranes & Flashed Window & Entry Rough Openings",
+        },
+        {
+          src: "/curated/obra/single-family/sf-windows-doors-seq1-install.jpg",
+          label: "Black Casement Window Package & Oak Entry Frame Alignment",
+        },
+        {
+          src: "/curated/properties/sf-windows-doors-seq1-finish.jpg",
+          label: "Finished Casement Glazing & Custom White Oak Front Entry",
+        },
+      ],
+    },
+    {
+      id: "sfh-spec-general-construction",
+      code: "SFH-GENL",
+      market: "single-family",
+      specialtyId: "general-construction",
+      specialtyGroup: "structural",
+      specialtyLabel: "General Construction",
+      title: "General Construction",
+      subtitle: "Open-Concept Additions, Structural Beams & Turnkey Interior Delivery",
+      csiDivision: "CSI DIV 01–09 · GENERAL CONTRACTING",
+      summary:
+        "End-to-end structural additions and full interior builds connecting engineered beams, glazing, drywall, cabinetry and oak flooring.",
+      deliverables: [
+        "Engineered structural beam spans, rough plumbing & framing integration",
+        "Drywall enclosure, black patio glazing & initial kitchen cabinet setting",
+        "Turnkey white oak millwork, island & continuous hardwood finishes",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/single-family/sf-general-construction-seq1-prep.jpg",
+          label: "Open Structural Beam Span, Framing & Kitchen Rough Plumbing",
+        },
+        {
+          src: "/curated/obra/single-family/sf-general-construction-seq1-install.jpg",
+          label: "Taped Drywall, Black Patio Glazing & Base Cabinet Boxes Set",
+        },
+        {
+          src: "/curated/properties/sf-general-construction-seq1-finish.jpg",
+          label: "Turnkey White Oak Clad Beam, Island & Hardwood Interior",
+        },
+      ],
+    },
   ],
   multifamily: [
     {
@@ -1543,6 +1708,166 @@ export const MARKET_SPECIALTIES_BY_CATEGORY: Readonly<
         {
           src: "/curated/properties/mkt-mf-stone-entry.jpg",
           label: "Leasing Lobby Monumental Entry & Custom Millwork Canopy",
+        },
+      ],
+    },
+    {
+      id: "mf-spec-insulation",
+      code: "MF-INSU",
+      market: "multifamily",
+      specialtyId: "insulation",
+      specialtyGroup: "envelope",
+      specialtyLabel: "Insulation",
+      title: "Insulation",
+      subtitle: "Acoustic Mineral Wool & Resilient Channel Wall Assemblies",
+      csiDivision: "CSI DIV 07 · ACOUSTIC & THERMAL",
+      summary:
+        "Sound-attenuating rockwool insulation and decoupled steel resilient channels engineered for quiet separation across corridors and suites.",
+      deliverables: [
+        "Galvanized metal stud framing & fire sprinkler head clearance layout",
+        "Acoustic mineral wool batts installed with horizontal resilient channels",
+        "Full-wall acoustic assembly ready for gypsum board encapsulation",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/multifamily/mf-insulation-seq1-prep.jpg",
+          label: "Galvanized Metal Corridor Stud Bay Framing Prepared for Insulation",
+        },
+        {
+          src: "/curated/obra/multifamily/mf-insulation-seq1-install.jpg",
+          label: "Acoustic Rockwool Batts & Horizontal Resilient Channels Fitted",
+        },
+        {
+          src: "/curated/properties/mf-insulation-seq1-finish.jpg",
+          label: "Completed Acoustic Mineral Wool & Resilient Channel Assembly",
+        },
+      ],
+    },
+    {
+      id: "mf-spec-demolition",
+      code: "MF-DEMO",
+      market: "multifamily",
+      specialtyId: "demolition",
+      specialtyGroup: "structural",
+      specialtyLabel: "Demolition",
+      title: "Demolition",
+      subtitle: "Controlled Interior Gutting & Slab Preparation Across Buildings",
+      csiDivision: "CSI DIV 02 · SELECTIVE DEMOLITION",
+      summary:
+        "Organized gutting of corridors and apartment interiors with heavy floor protection, preserving masonry structure for updated mechanical layouts.",
+      deliverables: [
+        "Corridor protection panels, taped seams & isolated electrical zones",
+        "Selective removal of aging gypsum partitions, trim & soffits",
+        "Swept open masonry & concrete floor shell ready for new framing",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/multifamily/mf-demolition-seq1-prep.jpg",
+          label: "Masked Lobby Flooring & Containment Before Interior Partition Gut",
+        },
+        {
+          src: "/curated/obra/multifamily/mf-demolition-seq1-install.jpg",
+          label: "Selective Wall & Closet Partition Stripping to Structural Block",
+        },
+        {
+          src: "/curated/properties/mf-demolition-seq1-finish.jpg",
+          label: "Cleared Open Concrete Slab & Exposed Masonry Ready for Buildout",
+        },
+      ],
+    },
+    {
+      id: "mf-spec-painting",
+      code: "MF-PAIN",
+      market: "multifamily",
+      specialtyId: "painting",
+      specialtyGroup: "interiors",
+      specialtyLabel: "Painting",
+      title: "Painting",
+      subtitle: "Corridor Two-Tone Coatings, Scuff-Resistant Enamels & Doors",
+      csiDivision: "CSI DIV 09 · INTERIOR COATINGS",
+      summary:
+        "High-durability corridor coating systems pairing neutral architectural field paint, dark accent wainscoting and satin-enameled entry doors.",
+      deliverables: [
+        "Clean runner masking, primer sealing & level corridor wall preparation",
+        "High-traffic lower wainscot tone & clean trim linework in progress",
+        "Uniform two-tone hallway finish with dark architectural entry doors",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/multifamily/mf-painting-seq1-prep.jpg",
+          label: "Masked Hallway Flooring & Primed Level Gypsum Wall Surfaces",
+        },
+        {
+          src: "/curated/obra/multifamily/mf-painting-seq1-install.jpg",
+          label: "Two-Tone Scuff-Resistant Hallway Wall Coating in Progress",
+        },
+        {
+          src: "/curated/properties/mf-painting-seq1-finish.jpg",
+          label: "Finished Corridor Palette & Dark Enamel Suite Entry Doors",
+        },
+      ],
+    },
+    {
+      id: "mf-spec-windows-doors",
+      code: "MF-WIND",
+      market: "multifamily",
+      specialtyId: "windows-doors",
+      specialtyGroup: "envelope",
+      specialtyLabel: "Windows & Doors",
+      title: "Windows & Doors",
+      subtitle: "Fluid-Applied Rough Opening Flashing & Clad Balcony Glazing",
+      csiDivision: "CSI DIV 08 · EXTERIOR OPENINGS",
+      summary:
+        "Weather-sealed masonry and balcony openings fitted with dark thermally broken sliding doors and coordinated casement window ribbons.",
+      deliverables: [
+        "Terracotta fluid-applied air barrier & waterproof sill flashing in bays",
+        "Aluminum-clad sliding balcony doors & perimeter window unit setting",
+        "Completed weatherproof black-framed facade glazing & balcony doors",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/multifamily/mf-windows-doors-seq1-prep.jpg",
+          label: "Fluid-Applied Membrane & Flashed Balcony & Window Masonry Bays",
+        },
+        {
+          src: "/curated/obra/multifamily/mf-windows-doors-seq1-install.jpg",
+          label: "Thermally Broken Balcony Sliders & Clad Window Units Installed",
+        },
+        {
+          src: "/curated/properties/mf-windows-doors-seq1-finish.jpg",
+          label: "Completed Dark Aluminum Balcony Glazing & Masonry Openings",
+        },
+      ],
+    },
+    {
+      id: "mf-spec-general-construction",
+      code: "MF-GENL",
+      market: "multifamily",
+      specialtyId: "general-construction",
+      specialtyGroup: "structural",
+      specialtyLabel: "General Construction",
+      title: "General Construction",
+      subtitle: "Lobby Repositioning, Common Corridors & Full Building Turnkey",
+      csiDivision: "CSI DIV 01–09 · GENERAL CONTRACTING",
+      summary:
+        "Full common-area and lobby transformations uniting raw concrete, metal furring, acoustic walnut slats, lighting and large-format porcelain.",
+      deliverables: [
+        "Structural concrete & block shell protection ahead of interior framing",
+        "Galvanized furring, dropped drywall soffits & feature wall backing",
+        "Turnkey walnut slat accent wall, porcelain slab tile & bronze sconces",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/multifamily/mf-general-construction-seq1-prep.jpg",
+          label: "Exposed Block Lobby, Concrete Pier & Protected Corridor Deck",
+        },
+        {
+          src: "/curated/obra/multifamily/mf-general-construction-seq1-install.jpg",
+          label: "Metal Furring, Dropped Drywall Soffits & Accent Backing Built",
+        },
+        {
+          src: "/curated/properties/mf-general-construction-seq1-finish.jpg",
+          label: "Turnkey Porcelain Lobby, Walnut Slat Wall & Bronze Sconces",
         },
       ],
     },
@@ -1804,6 +2129,166 @@ export const MARKET_SPECIALTIES_BY_CATEGORY: Readonly<
         },
       ],
     },
+    {
+      id: "twn-spec-insulation",
+      code: "TWN-INSU",
+      market: "townhomes",
+      specialtyId: "insulation",
+      specialtyGroup: "envelope",
+      specialtyLabel: "Insulation",
+      title: "Insulation",
+      subtitle: "Rafter Spray Foam, Masonry Party-Wall Seals & Attic Envelopes",
+      csiDivision: "CSI DIV 07 · THERMAL INSULATION",
+      summary:
+        "Continuous unvented roof deck spray-foam and attic insulation bridging deep rafters, skylight wells and historic brick party walls.",
+      deliverables: [
+        "Clean wood roof rafters, skylight curb prep & party-wall masonry joints",
+        "Full-depth closed-cell spray foam installation between deep roof rafters",
+        "Seamless airtight thermal slope along skylight bays & brick chimney wall",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/townhomes/tw-insulation-seq1-prep.jpg",
+          label: "Open Timber Rafters, Skylight Curb & Exposed Party-Wall Brick",
+        },
+        {
+          src: "/curated/obra/townhomes/tw-insulation-seq1-install.jpg",
+          label: "Dense Closed-Cell Spray Foam Applied Between Roof Rafter Bays",
+        },
+        {
+          src: "/curated/properties/tw-insulation-seq1-finish.jpg",
+          label: "Complete Airtight Attic Thermal Slope & Masonry Junction Seal",
+        },
+      ],
+    },
+    {
+      id: "twn-spec-demolition",
+      code: "TWN-DEMO",
+      market: "townhomes",
+      specialtyId: "demolition",
+      specialtyGroup: "structural",
+      specialtyLabel: "Demolition",
+      title: "Demolition",
+      subtitle: "Careful Interior Strip-Out Preserving Historic Brick & Timber Joists",
+      csiDivision: "CSI DIV 02 · SELECTIVE DEMOLITION",
+      summary:
+        "Precision stripping of aged plaster and partitions while safeguarding historic brick masonry party walls and heavy floor joists.",
+      deliverables: [
+        "Plank subfloor protection & marked interior selective strip zones",
+        "Removal of deteriorated plaster & drywall away from solid brick",
+        "Cleaned exposed masonry wall & heavy timber floor framing preserved",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/townhomes/tw-demolition-seq1-prep.jpg",
+          label: "Pre-Gut Protection Along Plaster Walls & Plank Subflooring",
+        },
+        {
+          src: "/curated/obra/townhomes/tw-demolition-seq1-install.jpg",
+          label: "Selective Lath & Plaster Strip Revealing Masonry Party Wall",
+        },
+        {
+          src: "/curated/properties/tw-demolition-seq1-finish.jpg",
+          label: "Cleaned Exposed Brick Wall & Timber Joists Ready for Rebuild",
+        },
+      ],
+    },
+    {
+      id: "twn-spec-painting",
+      code: "TWN-PAIN",
+      market: "townhomes",
+      specialtyId: "painting",
+      specialtyGroup: "interiors",
+      specialtyLabel: "Painting",
+      title: "Painting",
+      subtitle: "Vertical Stairwell Coatings, Wainscoting Enamel & Gallery Walls",
+      csiDivision: "CSI DIV 09 · ARCHITECTURAL PAINTING",
+      summary:
+        "Three-floor stairwell coating progression uniting protective tread masking, crisp wainscoting lines and rich slate architectural walls.",
+      deliverables: [
+        "Hardwood stair tread masking, plaster repairs & stain-blocking primer",
+        "Slate architectural gallery finish over upper stair & wainscoting trim",
+        "Razor-sharp white railing & trim enamel paired with matte gallery tones",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/townhomes/tw-painting-seq1-prep.jpg",
+          label: "Protected Oak Stair Treads & Primed Vertical Gallery Stairwell",
+        },
+        {
+          src: "/curated/obra/townhomes/tw-painting-seq1-install.jpg",
+          label: "Slate Blue Wall Coating Cut Cleanly Against White Wainscoting",
+        },
+        {
+          src: "/curated/properties/tw-painting-seq1-finish.jpg",
+          label: "Finished Stairwell Gallery Paint, Crisp Trim & Exposed Oak Steps",
+        },
+      ],
+    },
+    {
+      id: "twn-spec-windows-doors",
+      code: "TWN-WIND",
+      market: "townhomes",
+      specialtyId: "windows-doors",
+      specialtyGroup: "envelope",
+      specialtyLabel: "Windows & Doors",
+      title: "Windows & Doors",
+      subtitle: "Brick Bay Window Packages, Transom Assemblies & Paneled Entries",
+      csiDivision: "CSI DIV 08 · WINDOWS & ENTRIES",
+      summary:
+        "Custom black clad bay windows, arched stone transom openings and forest-green paneled entry doors fitted into masonry facades.",
+      deliverables: [
+        "Flashed masonry lintels, stepped brick piers & flashed stoop entry bays",
+        "Black clad bay window frames & solid entry door transom fitting",
+        "Completed multi-pane bay glazing, transom glass & painted entry door",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/townhomes/tw-windows-doors-seq1-prep.jpg",
+          label: "Flashed Masonry Bay Window & Arched Transom Entry Openings",
+        },
+        {
+          src: "/curated/obra/townhomes/tw-windows-doors-seq1-install.jpg",
+          label: "Black Clad Bay Windows & Paneled Entry Door Fitted in Masonry",
+        },
+        {
+          src: "/curated/properties/tw-windows-doors-seq1-finish.jpg",
+          label: "Completed Masonry Bay Glazing, Transom & Forest Green Entry Door",
+        },
+      ],
+    },
+    {
+      id: "twn-spec-general-construction",
+      code: "TWN-GENL",
+      market: "townhomes",
+      specialtyId: "general-construction",
+      specialtyGroup: "structural",
+      specialtyLabel: "General Construction",
+      title: "General Construction",
+      subtitle: "Full Masonry Gut-Rehab, Custom Staircases & Structural Joinery",
+      csiDivision: "CSI DIV 01–09 · GENERAL CONTRACTING",
+      summary:
+        "Complete vertical home rebuilding from exposed party-wall brick and stairwell headers to custom white oak staircases and plaster finishes.",
+      deliverables: [
+        "Historic brick wall preservation, timber headers & framed stairwell void",
+        "Drywall enclosure, stringer carriage framing & rough window alignment",
+        "Turnkey restored brick, white oak staircase, steel balusters & floors",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/townhomes/tw-general-construction-seq1-prep.jpg",
+          label: "Exposed Brick Party Wall, Timber Joists & Framed Stairwell Opening",
+        },
+        {
+          src: "/curated/obra/townhomes/tw-general-construction-seq1-install.jpg",
+          label: "Taped Drywall, Restored Window Framing & Rough Stair Stringers",
+        },
+        {
+          src: "/curated/properties/tw-general-construction-seq1-finish.jpg",
+          label: "Turnkey Restored Masonry, Custom Oak Stair & Black Balusters",
+        },
+      ],
+    },
   ],
   commercial: [
     {
@@ -2059,6 +2544,166 @@ export const MARKET_SPECIALTIES_BY_CATEGORY: Readonly<
         {
           src: "/curated/capabilities/com-boardroom.jpg",
           label: "Turnkey Corporate Conference Suite & Custom Architectural Millwork",
+        },
+      ],
+    },
+    {
+      id: "com-spec-insulation",
+      code: "COM-INSU",
+      market: "commercial",
+      specialtyId: "insulation",
+      specialtyGroup: "envelope",
+      specialtyLabel: "Insulation",
+      title: "Insulation",
+      subtitle: "Staggered Polyiso Roof Boards, Parapet Flashings & Vapor Barriers",
+      csiDivision: "CSI DIV 07 · ROOFING & THERMAL",
+      summary:
+        "Double-layer staggered polyisocyanurate rigid roof insulation mechanically fastened cleanly around parapet walls and mechanical curbs.",
+      deliverables: [
+        "Fluted galvanized steel roof deck inspection & vapor control staging",
+        "Staggered double-layer polyiso boards preventing continuous thermal seams",
+        "Mechanically fastened plates & taped seams prepped for single-ply roof",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/commercial/com-insulation-seq1-prep.jpg",
+          label: "Cleaned Corrugated Metal Deck, Parapets & Rooftop Curb Framing",
+        },
+        {
+          src: "/curated/obra/commercial/com-insulation-seq1-install.jpg",
+          label: "Staggered Double-Layer Rigid Polyiso Insulation Course Layout",
+        },
+        {
+          src: "/curated/properties/com-insulation-seq1-finish.jpg",
+          label: "Fastened Continuous Thermal Deck Around Curbs Pre-Membrane",
+        },
+      ],
+    },
+    {
+      id: "com-spec-demolition",
+      code: "COM-DEMO",
+      market: "commercial",
+      specialtyId: "demolition",
+      specialtyGroup: "structural",
+      specialtyLabel: "Demolition",
+      title: "Demolition",
+      subtitle: "Interior Strip-Out to White Box & Clean Structural Concrete Floor",
+      csiDivision: "CSI DIV 02 · SITE & INTERIOR DEMO",
+      summary:
+        "Phased selective demolition removing legacy partitions, ceiling grids and floor finishes down to clean concrete slab and steel deck.",
+      deliverables: [
+        "Tenant perimeter glass protection & utility make-safe isolation prep",
+        "Selective ceiling grid, acoustic tile & demising partition removal",
+        "Swept open concrete slab & exposed structural steel deck ready for TI",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/commercial/com-demolition-seq1-prep.jpg",
+          label: "Protected Perimeter Glazing & Utility Make-Safe Prior to Suite Gut",
+        },
+        {
+          src: "/curated/obra/commercial/com-demolition-seq1-install.jpg",
+          label: "Selective Acoustic Grid & Partition Demolition Underway in Suite",
+        },
+        {
+          src: "/curated/properties/com-demolition-seq1-finish.jpg",
+          label: "Clean Swept Concrete Slab & Exposed Steel Deck White Box Shell",
+        },
+      ],
+    },
+    {
+      id: "com-spec-painting",
+      code: "COM-PAIN",
+      market: "commercial",
+      specialtyId: "painting",
+      specialtyGroup: "interiors",
+      specialtyLabel: "Painting",
+      title: "Painting",
+      subtitle: "Exposed Steel Deck Coatings, High-Traffic Walls & Accent Suites",
+      csiDivision: "CSI DIV 09 · ARCHITECTURAL COATINGS",
+      summary:
+        "Clean masking of perimeter glass mullions, matte charcoal overhead deck spraying and crisp architectural wall color packages.",
+      deliverables: [
+        "Glass curtain wall masking, concrete slab coverage & primer coat",
+        "Satin charcoal ceiling deck coating & warm accent wall coverage",
+        "Crisp bright office perimeter walls paired with dark overhead steel",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/commercial/com-painting-seq1-prep.jpg",
+          label: "Protected Concrete Floor, Masked Mullions & Primed Suite Walls",
+        },
+        {
+          src: "/curated/obra/commercial/com-painting-seq1-install.jpg",
+          label: "Charcoal Overhead Steel Deck & Accent Wall Application Underway",
+        },
+        {
+          src: "/curated/properties/com-painting-seq1-finish.jpg",
+          label: "Completed Charcoal Overhead Deck & Architectural Office Coatings",
+        },
+      ],
+    },
+    {
+      id: "com-spec-windows-doors",
+      code: "COM-WIND",
+      market: "commercial",
+      specialtyId: "windows-doors",
+      specialtyGroup: "envelope",
+      specialtyLabel: "Windows & Doors",
+      title: "Windows & Doors",
+      subtitle: "Aluminum Storefront Framing, Double Glass Entries & canopies",
+      csiDivision: "CSI DIV 08 · STOREFRONT & ENTRANCES",
+      summary:
+        "Street-level thermally broken aluminum storefront systems, insulated glass transoms, steel canopies and heavy-duty double entry doors.",
+      deliverables: [
+        "Brick & masonry opening waterproofing, sill flashing & structural anchors",
+        "Thermally broken black aluminum mullions & overhead canopy bracket mount",
+        "Glazed double entry storefront doors with integrated canopy lighting",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/commercial/com-windows-doors-seq1-prep.jpg",
+          label: "Waterproofed Masonry Storefront Opening, Flashing & Steel Anchors",
+        },
+        {
+          src: "/curated/obra/commercial/com-windows-doors-seq1-install.jpg",
+          label: "Black Aluminum Storefront Mullions, Glazing & Canopy Brackets Set",
+        },
+        {
+          src: "/curated/properties/com-windows-doors-seq1-finish.jpg",
+          label: "Completed Double Glass Storefront Doors & Illuminated Canopy",
+        },
+      ],
+    },
+    {
+      id: "com-spec-general-construction",
+      code: "COM-GENL",
+      market: "commercial",
+      specialtyId: "general-construction",
+      specialtyGroup: "structural",
+      specialtyLabel: "General Construction",
+      title: "General Construction",
+      subtitle: "Core and Shell Buildout, Acoustic Ceiling Clouds & Glass Suites",
+      csiDivision: "CSI DIV 01–09 · GENERAL CONTRACTING",
+      summary:
+        "Full-floor transformations turning raw structural steel cores into polished Class A workplaces with glass office fronts and acoustic clouds.",
+      deliverables: [
+        "Core structural steel columns, exposed metal deck & bare slab prep",
+        "Metal stud framing, overhead cable trays, ductwork & cloud ceiling grid",
+        "Polished concrete floor, glazed conference suites & walnut core veneer",
+      ],
+      triptych: [
+        {
+          src: "/curated/obra/commercial/com-general-construction-seq1-prep.jpg",
+          label: "Core Steel Columns, Corrugated Metal Deck & Raw Concrete Floor",
+        },
+        {
+          src: "/curated/obra/commercial/com-general-construction-seq1-install.jpg",
+          label: "Glass Front Partitions, Overhead Ductwork & Cloud Ceiling Grid",
+        },
+        {
+          src: "/curated/properties/com-general-construction-seq1-finish.jpg",
+          label: "Polished Concrete Floor, Acoustic Clouds & Walnut Core Buildout",
         },
       ],
     },
