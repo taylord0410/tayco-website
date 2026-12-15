@@ -1,0 +1,72 @@
+.inbox-workspace {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.inbox-scroll-pills {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.45rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 2px;
+}
+
+.inbox-scroll-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.inbox-pane-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(234, 184, 105, 0.35) transparent;
+}
+
+.inbox-pane-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.inbox-pane-scroll::-webkit-scrollbar-thumb {
+  background: rgba(234, 184, 105, 0.32);
+  border-radius: 999px;
+}
+
+@media (min-width: 1024px) {
+  .inbox-split-pane {
+    display: grid;
+    grid-template-columns: minmax(320px, 395px) minmax(0, 1fr);
+    gap: 1rem;
+    align-items: stretch;
+    min-height: 540px;
+  }
+
+  .inbox-master-column,
+  .inbox-detail-column {
+    max-height: calc(100dvh - 220px);
+    min-height: 520px;
+    overflow-y: auto;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .inbox-landscape-hide {
+    display: none !important;
+  }
+
+  .inbox-header-banner {
+    padding: 0.7rem 0.9rem !important;
+  }
+
+  .inbox-composer-dialog {
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border-radius: 0 !important;
+  }
+
+  .inbox-composer-body {
+    padding: 0.75rem 1rem !important;
+  }
+}

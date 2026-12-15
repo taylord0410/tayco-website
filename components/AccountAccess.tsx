@@ -13,6 +13,17 @@ const input =
 const button =
   'inline-flex min-h-12 items-center justify-center rounded-xl bg-[#173252] px-5 py-3 font-semibold text-white transition hover:bg-[#254969] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#d89935] disabled:opacity-50';
 
+class AuthRequestError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public reasonCode?: string
+  ) {
+    super(message);
+    this.name = 'AuthRequestError';
+  }
+}
+
 async function request(path: string, body?: unknown, method = 'POST') {
   const url = `/api/auth/${path}`;
   const payload = body === undefined ? undefined : JSON.stringify(body);
@@ -57,7 +68,7 @@ async function request(path: string, body?: unknown, method = 'POST') {
     });
   }
 
-  let data: { error?: string } & Record<string, unknown> = {};
+  let data: { error?: string; reasonCode?: string } & Record<string, unknown> = {};
   if (rawText) {
     try {
       data = JSON.parse(rawText);
@@ -67,7 +78,11 @@ async function request(path: string, body?: unknown, method = 'POST') {
   }
 
   if (status < 200 || status >= 300) {
-    throw new Error(data.error || 'Please verify your credentials and try again.');
+    throw new AuthRequestError(
+      data.error || 'Please verify your credentials and try again.',
+      status,
+      typeof data.reasonCode === 'string' ? data.reasonCode : undefined
+    );
   }
   return data;
 }
@@ -113,8 +128,8 @@ function ExecutiveTopBar({ showConsoleLink = false }: { showConsoleLink?: boolea
             <span className="block truncate text-sm font-bold tracking-[0.16em] text-white group-hover:text-[#f3d37a]">
               TAYCO TURNKEY
             </span>
-            <span className="block truncate text-[10px] font-medium uppercase tracking-[0.11em] text-[#d4af37]">
-              Construction &amp; Restoration · Corporate System
+            <span className="block whitespace-nowrap text-[10px] font-medium uppercase tracking-[0.11em] text-[#d4af37]">
+              Construction &amp; Restoration
             </span>
           </div>
         </Link>
@@ -217,6 +232,9 @@ export function LoginAccess({ connectUrl }: { connectUrl?: string } = {}) {
   const [error, setError] = useState('');
   const [help, setHelp] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [mfaCode, setMfaCode] = useState('');
+  const mfaInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const hash = new URLSearchParams(window.location.hash.slice(1));
@@ -234,11 +252,13 @@ export function LoginAccess({ connectUrl }: { connectUrl?: string } = {}) {
     setAuthPhase('verifying');
     setError('');
     const form = new FormData(event.currentTarget);
+    const trimmedCode = mfaCode.trim();
     try {
       await request(token ? 'accept-invite' : 'login', {
         email: form.get('email'),
         password: form.get('password'),
         ...(token ? { token } : {}),
+        ...(!token && (mfaRequired || trimmedCode) ? { mfaCode: trimmedCode } : {}),
       });
       setAuthPhase('redirecting');
       if (typeof window !== 'undefined') {
@@ -247,7 +267,22 @@ export function LoginAccess({ connectUrl }: { connectUrl?: string } = {}) {
         router.replace('/portal');
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Please try again.');
+      if (
+        !token &&
+        e instanceof AuthRequestError &&
+        e.status === 401 &&
+        (e.reasonCode === 'MFA_REQUIRED' || e.reasonCode === 'MFA_INVALID')
+      ) {
+        setMfaRequired(true);
+        setError(
+          e.reasonCode === 'MFA_REQUIRED'
+            ? 'Two-factor authentication is enabled on this account. Enter your 6-digit authenticator code or a recovery code.'
+            : e.message
+        );
+        window.setTimeout(() => mfaInputRef.current?.focus(), 20);
+      } else {
+        setError(e instanceof Error ? e.message : 'Please try again.');
+      }
       setBusy(false);
       setAuthPhase('idle');
     }
@@ -445,6 +480,12 @@ export function LoginAccess({ connectUrl }: { connectUrl?: string } = {}) {
                       type="email"
                       placeholder="name@taycoturnkey.com"
                       maxLength={254}
+                      onChange={() => {
+                        if (mfaRequired) {
+                          setMfaRequired(false);
+                          setMfaCode('');
+                        }
+                      }}
                       required
                     />
                   </div>
@@ -487,6 +528,42 @@ export function LoginAccess({ connectUrl }: { connectUrl?: string } = {}) {
                     </p>
                   )}
                 </div>
+
+                {!token && mfaRequired && (
+                  <div
+                    data-testid="login-mfa-field"
+                    className="rounded-2xl border border-[#d4af37]/45 bg-[#081326] p-4"
+                  >
+                    <label
+                      className="mb-2 block text-xs font-semibold uppercase tracking-[0.12em] text-[#f3d37a]"
+                      htmlFor="login-mfa-code"
+                    >
+                      Authenticator / Recovery Code (2FA)
+                    </label>
+                    <div className="flex items-center gap-3 rounded-xl border border-[#d4af37]/40 bg-[#050c19] px-4 py-3 transition focus-within:border-[#f3d37a] focus-within:ring-2 focus-within:ring-[#d4af37]/25">
+                      <svg className="h-4 w-4 shrink-0 text-[#d4af37]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 3l8 4v5c0 5.25-3.4 9.74-8 11-4.6-1.26-8-5.75-8-11V7l8-4z" />
+                      </svg>
+                      <input
+                        ref={mfaInputRef}
+                        className="w-full border-0 bg-transparent p-0 font-mono text-base tracking-[0.22em] text-white placeholder-slate-500 outline-none"
+                        id="login-mfa-code"
+                        name="mfaCode"
+                        type="text"
+                        inputMode="text"
+                        autoComplete="one-time-code"
+                        placeholder="123456 or XXXX-XXXX"
+                        maxLength={16}
+                        value={mfaCode}
+                        onChange={(event) => setMfaCode(event.target.value)}
+                        required
+                      />
+                    </div>
+                    <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                      Enter the 6-digit code from your authenticator app or an 8-character single-use recovery code.
+                    </p>
+                  </div>
+                )}
 
                 {error && (
                   <p

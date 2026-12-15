@@ -2,6 +2,8 @@ import { resolveReferenceImages } from '@/lib/reference-images';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { ErpError, submitWebsite } from '@/lib/erp';
+import { dispatchPendingNotificationsInline, sendSubmissionAutoAck } from '@/lib/notifications';
+import { notifyTayConnectLead } from '@/lib/connect-bridge';
 export async function readJson(request:Request):Promise<Record<string,unknown>> {
  if(!request.headers.get('content-type')?.startsWith('application/json'))throw new ErpError(415,'Send this request as JSON.');
  if(Number(request.headers.get('content-length')||0)>20_000)throw new ErpError(413,'Request is too large.');
@@ -45,11 +47,131 @@ function validate(input:Record<string,unknown>,kind:string) {
  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(out.email))||String(out.email).length>254)throw new ErpError(422,'Check your email address.');
  return out;
 }
+const IP_WINDOW_MS = 15 * 60_000;
+const GLOBAL_WINDOW_MS = 60 * 60_000;
+const MAX_TRACKED_IPS = 5_000;
+const ipHits = new Map<string, number[]>();
+let globalHits: number[] = [];
+
+export function resetSubmissionRateLimitsForTests() {
+  ipHits.clear();
+  globalHits = [];
+}
+
+function clientIp(request: Request): string {
+  const xff = request.headers.get('x-forwarded-for');
+  if (xff) {
+    const first = xff.split(',')[0]?.trim();
+    if (first) return first.slice(0, 64);
+  }
+  const realIp = request.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp.slice(0, 64);
+  return 'unknown';
+}
+
+function enforceSubmissionRateLimit(request: Request, now = Date.now()): number | null {
+  const ipLimit = Math.max(1, Number(process.env.TAYCO_SUBMISSION_RATE_LIMIT_IP || 5));
+  const globalLimit = Math.max(5, Number(process.env.TAYCO_SUBMISSION_RATE_LIMIT_GLOBAL || 60));
+
+  globalHits = globalHits.filter((ts) => now - ts < GLOBAL_WINDOW_MS);
+  if (globalHits.length >= globalLimit) {
+    return Math.max(60, Math.ceil((GLOBAL_WINDOW_MS - (now - globalHits[0])) / 1000));
+  }
+
+  const ip = clientIp(request);
+  if (ipHits.size >= MAX_TRACKED_IPS && !ipHits.has(ip)) {
+    for (const [k, list] of ipHits) {
+      const fresh = list.filter((ts) => now - ts < IP_WINDOW_MS);
+      if (fresh.length === 0) ipHits.delete(k);
+      else ipHits.set(k, fresh);
+    }
+  }
+  const recent = (ipHits.get(ip) || []).filter((ts) => now - ts < IP_WINDOW_MS);
+  if (recent.length >= ipLimit) {
+    ipHits.set(ip, recent);
+    return Math.max(30, Math.ceil((IP_WINDOW_MS - (now - recent[0])) / 1000));
+  }
+  recent.push(now);
+  ipHits.set(ip, recent);
+  globalHits.push(now);
+  return null;
+}
+
 export async function receive(request:NextRequest,kind:'estimate'|'investor'|'vendor') {
  try {
   if(!originAllowed(request))throw new ErpError(403,'This request must be sent from the TAYCO website.');
+  const retryAfterSec = enforceSubmissionRateLimit(request);
+  if (retryAfterSec !== null) {
+    return NextResponse.json(
+      { success: false, error: 'Too many requests. Please wait a few minutes and try again.' },
+      { status: 429, headers: { 'Cache-Control': 'no-store', 'Retry-After': String(retryAfterSec) } },
+    );
+  }
   const payload=validate(await readJson(request),kind);
   const entry=submitWebsite(kind,payload,request.headers.get('Idempotency-Key')||randomUUID(),Date.now());
-  return NextResponse.json({success:true,referenceId:entry.id,notificationStatus:'pending'},{status:201,headers:{'Cache-Control':'no-store'}});
+  const leadName = kind === 'vendor'
+    ? (typeof payload.contactName === 'string' && payload.contactName ? payload.contactName : typeof payload.businessName === 'string' ? payload.businessName : undefined)
+    : (typeof payload.fullName === 'string' ? payload.fullName : undefined);
+  void notifyTayConnectLead({
+    referenceId: entry.id,
+    kind,
+    fullName: leadName,
+    businessName: typeof payload.businessName === 'string' ? payload.businessName : (typeof payload.company === 'string' ? payload.company : undefined),
+    email: typeof payload.email === 'string' ? payload.email : undefined,
+    phone: typeof payload.phone === 'string' ? payload.phone : undefined,
+    projectType: typeof payload.projectType === 'string' ? payload.projectType : (typeof payload.propertyType === 'string' ? payload.propertyType : undefined),
+    projectLocation: typeof payload.projectLocation === 'string' ? payload.projectLocation : (typeof payload.stateServed === 'string' ? payload.stateServed : undefined),
+    projectDetails: typeof payload.projectDetails === 'string' ? payload.projectDetails : (typeof payload.notes === 'string' ? payload.notes : (typeof payload.workNeeded === 'string' ? payload.workNeeded : undefined)),
+  });
+  const [notifyOutcome] = await Promise.allSettled([
+    dispatchPendingNotificationsInline(),
+    typeof payload.email === 'string' && payload.email
+      ? sendSubmissionAutoAck({
+          id: entry.id,
+          formKind: kind,
+          senderName: leadName,
+          senderEmail: payload.email,
+          senderPhone: typeof payload.phone === 'string' ? payload.phone : undefined,
+          companyOrType:
+            typeof payload.businessName === 'string'
+              ? payload.businessName
+              : typeof payload.company === 'string'
+                ? payload.company
+                : typeof payload.projectType === 'string'
+                  ? payload.projectType
+                  : typeof payload.propertyType === 'string'
+                    ? payload.propertyType
+                    : undefined,
+          location:
+            typeof payload.projectLocation === 'string'
+              ? payload.projectLocation
+              : typeof payload.citiesServed === 'string'
+                ? payload.citiesServed
+                : typeof payload.stateServed === 'string'
+                  ? payload.stateServed
+                  : typeof payload.states === 'string'
+                    ? payload.states
+                    : undefined,
+          summary:
+            typeof payload.projectDetails === 'string'
+              ? payload.projectDetails
+              : typeof payload.notes === 'string'
+                ? payload.notes
+                : typeof payload.workNeeded === 'string'
+                  ? payload.workNeeded
+                  : typeof payload.trades === 'string'
+                    ? payload.trades
+                    : undefined,
+          payload,
+        }).catch((err) => {
+          console.error('TAYCO auto-ack unexpected error', {
+            referenceId: entry.id,
+            error: err instanceof Error ? err.message : 'unknown',
+          });
+        })
+      : Promise.resolve(),
+  ]);
+  const notificationStatus = notifyOutcome.status === 'fulfilled' ? notifyOutcome.value : 'pending';
+  return NextResponse.json({success:true,referenceId:entry.id,notificationStatus},{status:201,headers:{'Cache-Control':'no-store'}});
  }catch(error){if(error instanceof ErpError)return NextResponse.json({success:false,error:error.message},{status:error.status});console.error('TAYCO submission failed',{type:error instanceof Error?error.name:'unknown'});return NextResponse.json({success:false,error:'Your request could not be saved. Please retry or contact TAYCO directly.'},{status:503});}
 }

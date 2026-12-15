@@ -9,6 +9,15 @@ import { rememberReviewAuditContext } from './review-request-audit';
 import { installReviewSchema, ReviewGrantError, REVIEW_TTL_MS, GUEST_NO_EXPIRY_MS, createReviewInvitation, rotateReviewInvitation, revokeReviewInvitation, claimReviewGrant, reviewForSession, latestClaimedReview, claimPendingGuestReviewIfNeeded, type ReviewAccess } from './review-grants';
 
 import {insurerPolicy,insurerRouteAllowed,parseInsurerPolicy,readInsurerFile,readInsurerSource,InsurerReviewError} from './insurer-review-policy';
+import {
+  buildOtpAuthUri,
+  decryptMfaSecret,
+  encryptMfaSecret,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  verifyRecoveryCode,
+  verifyTotpCode,
+} from './totp';
 export type AuthRole = 'admin' | 'staff' | 'client' | 'vendor' | 'guest';
 export interface Actor { id: string; email: string; role: AuthRole; tenantId: string; projectIds: string[]; vendorId?: string; review?: ReviewAccess }
 type UserRow = { id: string; email: string; password_hash: string; role: AuthRole; tenant_id: string; project_ids: string; vendor_id: string | null; disabled: number };
@@ -78,7 +87,11 @@ function seedRailwayAccountsIfNeeded(db: DatabaseSync) {
   const guestHash = (process.env.TAYCO_GUEST_PASSWORD_HASH && !process.env.TAYCO_GUEST_PASSWORD_HASH.endsWith('2c69916edf519399e5b4c5de079da06f18134f56a6682ced30d4edfa6473207303113d15ce508c8a0d15ff75767043a53d8038fc536d139167c7abdb6b969eb9')) ? process.env.TAYCO_GUEST_PASSWORD_HASH : defaultGuestHash;
   const now = Date.now();
   if (adminHash && adminHash.startsWith('scrypt')) {
-    for (const [id, email] of [['695937b9-780c-4046-b087-0e40687f0d4e', 'randolfjoan@gmail.com'], ['7ea71ecf-b8cf-4373-9562-696c77d2b0a8', 'admin@taycoturnkey.com']]) {
+    for (const [id, email] of [
+      ['695937b9-780c-4046-b087-0e40687f0d4e', 'randolfjoan@gmail.com'],
+      ['7ea71ecf-b8cf-4373-9562-696c77d2b0a8', 'admin@taycoturnkey.com'],
+      ['9c4e2d8a-6f1b-4c3e-9a7d-5f8b3e1a2209', 'taylord221209@gmail.com'],
+    ]) {
       const existing = db.prepare('SELECT id, password_hash FROM auth_users WHERE email=?').get(email) as { id: string; password_hash: string } | undefined;
       db.prepare(
         `INSERT INTO auth_users(id, email, password_hash, role, tenant_id, project_ids, vendor_id, disabled, created_at)
@@ -146,6 +159,8 @@ function database() {
       CREATE TABLE IF NOT EXISTS auth_rate_limits(bucket TEXT PRIMARY KEY,window_start INTEGER NOT NULL,hits INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS auth_audit(id TEXT PRIMARY KEY,actor_id TEXT,event TEXT NOT NULL,subject_id TEXT,created_at INTEGER NOT NULL);`);
     migrateGuestRole(db);
+    db.exec(`CREATE TABLE IF NOT EXISTS auth_mfa(user_id TEXT PRIMARY KEY REFERENCES auth_users(id),secret_enc TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0,enrolled_at INTEGER,last_used_step INTEGER,recovery_hashes TEXT NOT NULL DEFAULT '[]',force_enroll_on_login INTEGER NOT NULL DEFAULT 0,updated_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS auth_security_policy(id TEXT PRIMARY KEY,require_admin_mfa INTEGER NOT NULL DEFAULT 0,require_standard_user_mfa_first_login INTEGER NOT NULL DEFAULT 1,session_ttl_hours INTEGER NOT NULL DEFAULT 12,max_login_attempts INTEGER NOT NULL DEFAULT 8,lockout_minutes INTEGER NOT NULL DEFAULT 15,updated_by TEXT,updated_at INTEGER NOT NULL);`);
     installReviewSchema(db);
     seedRailwayAccountsIfNeeded(db);
     return db;
@@ -200,7 +215,9 @@ export async function createSession(userId: string, selectedReviewId?: string, e
       }
       throw error;
     }
-    return {grantId,expiresAt:review?review.expiresAt:Date.now()+SESSION_TTL_SECONDS*1000};
+    const policy = readSecurityPolicy(db);
+    const sessionTtlMs = clampInt(policy.sessionTtlHours, 1, 72, 12) * 3600 * 1000;
+    return {grantId,expiresAt:review?review.expiresAt:Date.now()+sessionTtlMs};
   });
   const value=await sealData({token},{password,ttl:Math.max(1,Math.ceil((selected.expiresAt-Date.now())/1000))});
   withDb(db=>{
@@ -265,17 +282,69 @@ export async function getActor(request:Request):Promise<Actor|null>{
   const token=await sessionToken(request);return token?actorForSessionHash(digest(token)):null;
 }
 export async function requireActor(request: Request): Promise<Actor> { const actor = await getActor(request); if (!actor) throw new AuthError('Please sign in to continue.', 401); if(!insurerRouteAllowed(actor,request))throw new AuthError('Not authorized for this recipient review.',403); return actor; }
-export async function signIn(emailInput: unknown, password: unknown) {
-  secret(); const email = normalizeEmail(emailInput);
-  rateLimit('login:global', 120); rateLimit(`login:${digest(email)}`, 8);
+export async function signIn(emailInput: unknown, password: unknown, mfaCode?: unknown) {
+  const masterSecret = secret();
+  const email = normalizeEmail(emailInput);
+  const policy = withDb(db => readSecurityPolicy(db));
+  const lockoutMs = clampInt(policy.lockoutMinutes, 5, 120, 15) * 60_000;
+  const maxAttempts = clampInt(policy.maxLoginAttempts, 3, 20, 8);
+  rateLimit('login:global', 120); rateLimit(`login:${digest(email)}`, maxAttempts, lockoutMs);
   if (typeof password !== 'string' || password.length > 128) throw new AuthError('Email or password is incorrect.');
   const user = withDb(db => db.prepare('SELECT * FROM auth_users WHERE email=?').get(email) as UserRow | undefined);
   const valid = await verifyPassword(password, user?.password_hash || DUMMY_HASH);
-  if (!user || user.disabled || !valid) throw new AuthError('Email or password is incorrect.');
+  if (!user || user.disabled || isBlockedEmail(user.email) || !valid) throw new AuthError('Email or password is incorrect.');
+
+  const mfaRow = withDb(db => db.prepare('SELECT * FROM auth_mfa WHERE user_id=?').get(user.id) as MfaRow | undefined);
+  if (mfaRow && mfaRow.enabled === 1) {
+    const rawCode = typeof mfaCode === 'string' ? mfaCode.trim() : '';
+    if (!rawCode) {
+      throw new AuthError('Two-factor authentication code required.', 401, 'MFA_REQUIRED');
+    }
+    const verificationResult = withDb(db => {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const current = db.prepare('SELECT * FROM auth_mfa WHERE user_id=?').get(user.id) as MfaRow | undefined;
+        if (!current || current.enabled !== 1) {
+          db.exec('COMMIT');
+          return { ok: true as const };
+        }
+        const secretBase32 = decryptMfaSecret(current.secret_enc, masterSecret);
+        const totpCheck = verifyTotpCode(secretBase32, rawCode, { lastUsedStep: current.last_used_step });
+        const now = Date.now();
+        if (totpCheck.valid && totpCheck.matchedStep !== undefined) {
+          db.prepare('UPDATE auth_mfa SET last_used_step=?, updated_at=? WHERE user_id=?').run(totpCheck.matchedStep, now, user.id);
+          audit(db, user.id, 'mfa_verified', user.id);
+          db.exec('COMMIT');
+          return { ok: true as const };
+        }
+        const hashes = parseRecoveryHashes(current.recovery_hashes);
+        const recoveryCheck = verifyRecoveryCode(rawCode, hashes);
+        if (recoveryCheck.valid && recoveryCheck.matchedIndex >= 0) {
+          const nextHashes = hashes.filter((_, idx) => idx !== recoveryCheck.matchedIndex);
+          db.prepare('UPDATE auth_mfa SET recovery_hashes=?, updated_at=? WHERE user_id=?').run(JSON.stringify(nextHashes), now, user.id);
+          audit(db, user.id, 'mfa_recovery_used', user.id);
+          db.exec('COMMIT');
+          return { ok: true as const };
+        }
+        audit(db, user.id, 'mfa_failed', user.id);
+        db.exec('COMMIT');
+        return { ok: false as const };
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    });
+    if (!verificationResult.ok) {
+      throw new AuthError('Invalid authentication code.', 401, 'MFA_INVALID');
+    }
+  }
+
   const cookie=await createSession(user.id,undefined,user.password_hash);
   const actor=await getActor(new Request('http://tayco.local',{headers:{cookie:SESSION_COOKIE+'='+encodeURIComponent(cookie)}}));
   if(!actor)throw new AuthError('Please sign in again.');
-  return { actor, cookie, expiresAt:actor.review?.expiresAt };
+  const ttlHours = clampInt(policy.sessionTtlHours, 1, 72, 12);
+  const customExpiresAt = ttlHours !== 12 ? Date.now() + ttlHours * 3600 * 1000 : undefined;
+  return { actor, cookie, expiresAt: actor.review?.expiresAt ?? customExpiresAt };
 }
 export async function signOut(request: Request) {
   const token=await sessionToken(request);if(!token)return;
@@ -497,3 +566,524 @@ async function replacePassword(emailInput: unknown, password: string, actorId: s
 export async function resetPasswordPrivately(emailInput: unknown, password: string) { await replacePassword(emailInput, password, null, 'password.recovered'); }
 export function revokeUserSessionsPrivately(emailInput: unknown, disabled?: boolean) { const email = normalizeEmail(emailInput); withDb(db => { db.exec('BEGIN IMMEDIATE'); try { const user = db.prepare('SELECT id FROM auth_users WHERE email=?').get(email) as { id: string } | undefined; if (!user) throw new AuthError('Account not found.', 404); db.prepare('DELETE FROM auth_sessions WHERE user_id=?').run(user.id); if (typeof disabled === 'boolean') db.prepare('UPDATE auth_users SET disabled=? WHERE id=?').run(disabled ? 1 : 0, user.id); audit(db, null, typeof disabled === 'boolean' ? disabled ? 'account.disabled' : 'account.enabled' : 'sessions.revoked', user.id); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } }); }
 export async function changePassword(actor: Actor, current: unknown, next: unknown) { validatePassword(next); const user = withDb(db => db.prepare('SELECT * FROM auth_users WHERE id=? AND disabled=0').get(actor.id) as UserRow | undefined); rateLimit(`password:${actor.id}`, 8); if (!user || typeof current !== 'string' || current.length > 128 || !await verifyPassword(current, user.password_hash)) throw new AuthError('Current password is incorrect.', 400); await replacePassword(actor.email, next, actor.id, 'password.changed'); }
+
+type MfaRow = {
+  user_id: string;
+  secret_enc: string;
+  enabled: number;
+  enrolled_at: number | null;
+  last_used_step: number | null;
+  recovery_hashes: string;
+  force_enroll_on_login: number;
+  updated_at: number;
+};
+
+type SecurityPolicyRow = {
+  id: string;
+  require_admin_mfa: number;
+  require_standard_user_mfa_first_login: number;
+  session_ttl_hours: number;
+  max_login_attempts: number;
+  lockout_minutes: number;
+  updated_by: string | null;
+  updated_at: number;
+};
+
+export interface MfaStatus {
+  enabled: boolean;
+  enrolledAt: number | null;
+  remainingRecoveryCodes: number;
+  forceEnrollOnLogin: boolean;
+}
+
+export interface SecurityPolicy {
+  requireAdminMfa: boolean;
+  requireStandardUserMfaFirstLogin: boolean;
+  sessionTtlHours: number;
+  maxLoginAttempts: number;
+  lockoutMinutes: number;
+  updatedBy: string | null;
+  updatedAt: number;
+}
+
+export interface SecurityPolicyPatch {
+  requireAdminMfa?: boolean;
+  requireStandardUserMfaFirstLogin?: boolean;
+  sessionTtlHours?: number;
+  maxLoginAttempts?: number;
+  lockoutMinutes?: number;
+}
+
+export interface PortalAccountSecurityView {
+  id: string;
+  email: string;
+  role: AuthRole;
+  disabled: boolean;
+  createdAt: number;
+  mfaEnabled: boolean;
+  mfaEnrolledAt: number | null;
+  forceEnrollOnLogin: boolean;
+  activeSessions: number;
+}
+
+export interface SecurityAuditEventView {
+  id: string;
+  event: string;
+  actorId: string | null;
+  actorEmail: string | null;
+  subjectId: string | null;
+  subjectEmail: string | null;
+  createdAt: number;
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+function parseRecoveryHashes(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function readSecurityPolicy(db: DatabaseSync): SecurityPolicy {
+  const row = db.prepare("SELECT * FROM auth_security_policy WHERE id='default'").get() as SecurityPolicyRow | undefined;
+  if (!row) {
+    return {
+      requireAdminMfa: false,
+      requireStandardUserMfaFirstLogin: true,
+      sessionTtlHours: 12,
+      maxLoginAttempts: 8,
+      lockoutMinutes: 15,
+      updatedBy: null,
+      updatedAt: 0,
+    };
+  }
+  return {
+    requireAdminMfa: Boolean(row.require_admin_mfa),
+    requireStandardUserMfaFirstLogin: Boolean(row.require_standard_user_mfa_first_login),
+    sessionTtlHours: clampInt(row.session_ttl_hours, 1, 72, 12),
+    maxLoginAttempts: clampInt(row.max_login_attempts, 3, 20, 8),
+    lockoutMinutes: clampInt(row.lockout_minutes, 5, 120, 15),
+    updatedBy: row.updated_by,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function getMfaStatus(actor: Actor): MfaStatus {
+  return withDb(db => {
+    const row = db.prepare('SELECT * FROM auth_mfa WHERE user_id=?').get(actor.id) as MfaRow | undefined;
+    if (!row) {
+      return {
+        enabled: false,
+        enrolledAt: null,
+        remainingRecoveryCodes: 0,
+        forceEnrollOnLogin: false,
+      };
+    }
+    return {
+      enabled: row.enabled === 1,
+      enrolledAt: row.enrolled_at,
+      remainingRecoveryCodes: row.enabled === 1 ? parseRecoveryHashes(row.recovery_hashes).length : 0,
+      forceEnrollOnLogin: Boolean(row.force_enroll_on_login),
+    };
+  });
+}
+
+export function beginMfaEnrollment(actor: Actor): {
+  secret: string;
+  otpAuthUri: string;
+  issuer: string;
+  accountName: string;
+} {
+  const masterSecret = secret();
+  const issuer = 'TAYCO LLC';
+  const freshSecret = generateTotpSecret(20);
+  const encrypted = encryptMfaSecret(freshSecret, masterSecret);
+  const now = Date.now();
+
+  withDb(db => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = db.prepare('SELECT enabled, force_enroll_on_login FROM auth_mfa WHERE user_id=?').get(actor.id) as
+        | { enabled: number; force_enroll_on_login: number }
+        | undefined;
+      if (existing?.enabled === 1) {
+        throw new AuthError('Two-factor authentication is already enabled. Disable it first to reconfigure.', 409);
+      }
+      const forceFlag = existing ? existing.force_enroll_on_login : 0;
+      db.prepare(
+        `INSERT INTO auth_mfa(user_id, secret_enc, enabled, enrolled_at, last_used_step, recovery_hashes, force_enroll_on_login, updated_at)
+         VALUES(?, ?, 0, NULL, NULL, '[]', ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET secret_enc=excluded.secret_enc, enabled=0, enrolled_at=NULL, last_used_step=NULL, recovery_hashes='[]', updated_at=excluded.updated_at`
+      ).run(actor.id, encrypted, forceFlag, now);
+      audit(db, actor.id, 'mfa_enrollment_started', actor.id);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  });
+
+  return {
+    secret: freshSecret,
+    otpAuthUri: buildOtpAuthUri({ issuer, accountName: actor.email, secret: freshSecret }),
+    issuer,
+    accountName: actor.email,
+  };
+}
+
+export function confirmMfaEnrollment(actor: Actor, code: string): {
+  enabled: true;
+  enrolledAt: number;
+  recoveryCodes: string[];
+  remainingRecoveryCodes: number;
+} {
+  const masterSecret = secret();
+  if (typeof code !== 'string' || !code.trim()) {
+    throw new AuthError('Enter the 6-digit code from your authenticator app.', 400, 'MFA_INVALID');
+  }
+
+  return withDb(db => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = db.prepare('SELECT * FROM auth_mfa WHERE user_id=?').get(actor.id) as MfaRow | undefined;
+      if (!row || !row.secret_enc) {
+        throw new AuthError('Start two-factor setup before verifying a code.', 400);
+      }
+      if (row.enabled === 1) {
+        throw new AuthError('Two-factor authentication is already enabled.', 409);
+      }
+      const secretBase32 = decryptMfaSecret(row.secret_enc, masterSecret);
+      const check = verifyTotpCode(secretBase32, code, { window: 1 });
+      if (!check.valid || check.matchedStep === undefined) {
+        throw new AuthError('Invalid verification code. Check your authenticator app clock and try again.', 400, 'MFA_INVALID');
+      }
+      const recovery = generateRecoveryCodes(8);
+      const now = Date.now();
+      db.prepare(
+        `UPDATE auth_mfa
+         SET enabled=1, enrolled_at=?, last_used_step=?, recovery_hashes=?, force_enroll_on_login=0, updated_at=?
+         WHERE user_id=?`
+      ).run(now, check.matchedStep, JSON.stringify(recovery.hashes), now, actor.id);
+      audit(db, actor.id, 'mfa_enabled', actor.id);
+      db.exec('COMMIT');
+      return {
+        enabled: true as const,
+        enrolledAt: now,
+        recoveryCodes: recovery.plain,
+        remainingRecoveryCodes: recovery.plain.length,
+      };
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  });
+}
+
+export async function disableMfa(
+  actor: Actor,
+  verification: { code?: string; password?: string }
+): Promise<{ enabled: false }> {
+  const masterSecret = secret();
+  const state = withDb(db => {
+    const user = db.prepare('SELECT * FROM auth_users WHERE id=? AND disabled=0').get(actor.id) as UserRow | undefined;
+    const mfa = db.prepare('SELECT * FROM auth_mfa WHERE user_id=?').get(actor.id) as MfaRow | undefined;
+    return { user, mfa };
+  });
+
+  if (!state.user) {
+    throw new AuthError('Account unavailable.', 401);
+  }
+  if (!state.mfa || state.mfa.enabled !== 1) {
+    throw new AuthError('Two-factor authentication is not enabled on this account.', 400);
+  }
+
+  let verified = false;
+  const code = typeof verification?.code === 'string' ? verification.code.trim() : '';
+  const password = typeof verification?.password === 'string' ? verification.password : '';
+
+  if (code) {
+    const secretBase32 = decryptMfaSecret(state.mfa.secret_enc, masterSecret);
+    const totpCheck = verifyTotpCode(secretBase32, code, { lastUsedStep: state.mfa.last_used_step });
+    if (totpCheck.valid) {
+      verified = true;
+    } else {
+      const hashes = parseRecoveryHashes(state.mfa.recovery_hashes);
+      if (verifyRecoveryCode(code, hashes).valid) {
+        verified = true;
+      }
+    }
+  }
+
+  if (!verified && password && password.length <= 128) {
+    verified = await verifyPassword(password, state.user.password_hash);
+  }
+
+  if (!verified) {
+    throw new AuthError('Enter a valid authenticator code or your current password to disable 2FA.', 401, 'MFA_INVALID');
+  }
+
+  withDb(db => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('DELETE FROM auth_mfa WHERE user_id=?').run(actor.id);
+      audit(db, actor.id, 'mfa_disabled', actor.id);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  });
+
+  return { enabled: false };
+}
+
+export function adminResetUserMfa(adminActor: Actor, targetUserId: string): {
+  userId: string;
+  email: string;
+  mfaEnabled: false;
+  forceEnrollOnLogin: true;
+  sessionsRevoked: number;
+} {
+  requireRole(adminActor, ['admin']);
+  if (typeof targetUserId !== 'string' || !targetUserId.trim()) {
+    throw new AuthError('Choose a valid account to reset.', 400);
+  }
+
+  return withDb(db => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const target = db.prepare('SELECT id, email FROM auth_users WHERE id=? AND tenant_id=?').get(targetUserId.trim(), adminActor.tenantId) as
+        | { id: string; email: string }
+        | undefined;
+      if (!target) {
+        throw new AuthError('Account not found.', 404);
+      }
+      const now = Date.now();
+      db.prepare(
+        `INSERT INTO auth_mfa(user_id, secret_enc, enabled, enrolled_at, last_used_step, recovery_hashes, force_enroll_on_login, updated_at)
+         VALUES(?, '', 0, NULL, NULL, '[]', 1, ?)
+         ON CONFLICT(user_id) DO UPDATE SET secret_enc='', enabled=0, enrolled_at=NULL, last_used_step=NULL, recovery_hashes='[]', force_enroll_on_login=1, updated_at=excluded.updated_at`
+      ).run(target.id, now);
+      const revoked = db.prepare('DELETE FROM auth_sessions WHERE user_id=?').run(target.id);
+      audit(db, adminActor.id, 'admin_mfa_reset', target.id);
+      db.exec('COMMIT');
+      return {
+        userId: target.id,
+        email: target.email,
+        mfaEnabled: false as const,
+        forceEnrollOnLogin: true as const,
+        sessionsRevoked: Number(revoked.changes || 0),
+      };
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  });
+}
+
+export function adminRevokeUserSessions(adminActor: Actor, targetUserId: string): {
+  userId: string;
+  email: string;
+  sessionsRevoked: number;
+} {
+  requireRole(adminActor, ['admin']);
+  if (typeof targetUserId !== 'string' || !targetUserId.trim()) {
+    throw new AuthError('Choose a valid account.', 400);
+  }
+
+  return withDb(db => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const target = db.prepare('SELECT id, email FROM auth_users WHERE id=? AND tenant_id=?').get(targetUserId.trim(), adminActor.tenantId) as
+        | { id: string; email: string }
+        | undefined;
+      if (!target) {
+        throw new AuthError('Account not found.', 404);
+      }
+      const revoked = db.prepare('DELETE FROM auth_sessions WHERE user_id=?').run(target.id);
+      audit(db, adminActor.id, 'admin_sessions_revoked', target.id);
+      db.exec('COMMIT');
+      return {
+        userId: target.id,
+        email: target.email,
+        sessionsRevoked: Number(revoked.changes || 0),
+      };
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  });
+}
+
+export function getSecurityPolicy(): SecurityPolicy {
+  return withDb(db => readSecurityPolicy(db));
+}
+
+export function updateSecurityPolicy(adminActor: Actor, patch: SecurityPolicyPatch): SecurityPolicy {
+  requireRole(adminActor, ['admin']);
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    throw new AuthError('Send a valid security policy update.', 400);
+  }
+
+  if (patch.requireAdminMfa !== undefined && typeof patch.requireAdminMfa !== 'boolean') {
+    throw new AuthError('requireAdminMfa must be a boolean.', 400);
+  }
+  if (patch.requireStandardUserMfaFirstLogin !== undefined && typeof patch.requireStandardUserMfaFirstLogin !== 'boolean') {
+    throw new AuthError('requireStandardUserMfaFirstLogin must be a boolean.', 400);
+  }
+  if (
+    patch.sessionTtlHours !== undefined &&
+    (typeof patch.sessionTtlHours !== 'number' || !Number.isInteger(patch.sessionTtlHours) || patch.sessionTtlHours < 1 || patch.sessionTtlHours > 72)
+  ) {
+    throw new AuthError('Session duration must be a whole number between 1 and 72 hours.', 400);
+  }
+  if (
+    patch.maxLoginAttempts !== undefined &&
+    (typeof patch.maxLoginAttempts !== 'number' || !Number.isInteger(patch.maxLoginAttempts) || patch.maxLoginAttempts < 3 || patch.maxLoginAttempts > 20)
+  ) {
+    throw new AuthError('Max login attempts must be a whole number between 3 and 20.', 400);
+  }
+  if (
+    patch.lockoutMinutes !== undefined &&
+    (typeof patch.lockoutMinutes !== 'number' || !Number.isInteger(patch.lockoutMinutes) || patch.lockoutMinutes < 5 || patch.lockoutMinutes > 120)
+  ) {
+    throw new AuthError('Lockout duration must be a whole number between 5 and 120 minutes.', 400);
+  }
+
+  return withDb(db => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const current = readSecurityPolicy(db);
+      const next: SecurityPolicy = {
+        requireAdminMfa: patch.requireAdminMfa ?? current.requireAdminMfa,
+        requireStandardUserMfaFirstLogin: patch.requireStandardUserMfaFirstLogin ?? current.requireStandardUserMfaFirstLogin,
+        sessionTtlHours: patch.sessionTtlHours ?? current.sessionTtlHours,
+        maxLoginAttempts: patch.maxLoginAttempts ?? current.maxLoginAttempts,
+        lockoutMinutes: patch.lockoutMinutes ?? current.lockoutMinutes,
+        updatedBy: adminActor.id,
+        updatedAt: Date.now(),
+      };
+      db.prepare(
+        `INSERT INTO auth_security_policy(id, require_admin_mfa, require_standard_user_mfa_first_login, session_ttl_hours, max_login_attempts, lockout_minutes, updated_by, updated_at)
+         VALUES('default', ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           require_admin_mfa=excluded.require_admin_mfa,
+           require_standard_user_mfa_first_login=excluded.require_standard_user_mfa_first_login,
+           session_ttl_hours=excluded.session_ttl_hours,
+           max_login_attempts=excluded.max_login_attempts,
+           lockout_minutes=excluded.lockout_minutes,
+           updated_by=excluded.updated_by,
+           updated_at=excluded.updated_at`
+      ).run(
+        next.requireAdminMfa ? 1 : 0,
+        next.requireStandardUserMfaFirstLogin ? 1 : 0,
+        next.sessionTtlHours,
+        next.maxLoginAttempts,
+        next.lockoutMinutes,
+        next.updatedBy,
+        next.updatedAt
+      );
+      audit(db, adminActor.id, 'security_policy_updated', 'default');
+      db.exec('COMMIT');
+      return next;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  });
+}
+
+export function listPortalAccountsSecurity(adminActor: Actor): PortalAccountSecurityView[] {
+  requireRole(adminActor, ['admin']);
+  const now = Date.now();
+  return withDb(db => {
+    const rows = db.prepare(
+      `SELECT
+         u.id,
+         u.email,
+         u.role,
+         u.disabled,
+         u.created_at AS createdAt,
+         COALESCE(m.enabled, 0) AS mfaEnabled,
+         m.enrolled_at AS mfaEnrolledAt,
+         COALESCE(m.force_enroll_on_login, 0) AS forceEnrollOnLogin,
+         (SELECT count(*) FROM auth_sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS activeSessions
+       FROM auth_users u
+       LEFT JOIN auth_mfa m ON m.user_id = u.id
+       WHERE u.tenant_id = ?
+       ORDER BY
+         CASE u.role WHEN 'admin' THEN 0 WHEN 'staff' THEN 1 WHEN 'client' THEN 2 WHEN 'vendor' THEN 3 ELSE 4 END,
+         u.email ASC`
+    ).all(now, adminActor.tenantId) as {
+      id: string;
+      email: string;
+      role: AuthRole;
+      disabled: number;
+      createdAt: number;
+      mfaEnabled: number;
+      mfaEnrolledAt: number | null;
+      forceEnrollOnLogin: number;
+      activeSessions: number;
+    }[];
+
+    return rows.map(row => ({
+      id: row.id,
+      email: row.email,
+      role: row.role,
+      disabled: Boolean(row.disabled),
+      createdAt: row.createdAt,
+      mfaEnabled: row.mfaEnabled === 1,
+      mfaEnrolledAt: row.mfaEnrolledAt ?? null,
+      forceEnrollOnLogin: Boolean(row.forceEnrollOnLogin),
+      activeSessions: Number(row.activeSessions || 0),
+    }));
+  });
+}
+
+export function listSecurityAuditEvents(adminActor: Actor, limit = 50): SecurityAuditEventView[] {
+  requireRole(adminActor, ['admin']);
+  const safeLimit = clampInt(limit, 1, 200, 50);
+  return withDb(db => {
+    const rows = db.prepare(
+      `SELECT
+         a.id,
+         a.event,
+         a.actor_id AS actorId,
+         ua.email AS actorEmail,
+         a.subject_id AS subjectId,
+         us.email AS subjectEmail,
+         a.created_at AS createdAt
+       FROM auth_audit a
+       LEFT JOIN auth_users ua ON ua.id = a.actor_id
+       LEFT JOIN auth_users us ON us.id = a.subject_id
+       WHERE ua.tenant_id = ? OR us.tenant_id = ? OR (a.actor_id IS NULL AND a.subject_id IS NULL) OR a.subject_id = 'default'
+       ORDER BY a.created_at DESC
+       LIMIT ?`
+    ).all(adminActor.tenantId, adminActor.tenantId, safeLimit) as {
+      id: string;
+      event: string;
+      actorId: string | null;
+      actorEmail: string | null;
+      subjectId: string | null;
+      subjectEmail: string | null;
+      createdAt: number;
+    }[];
+
+    return rows.map(row => ({
+      id: row.id,
+      event: row.event,
+      actorId: row.actorId ?? null,
+      actorEmail: row.actorEmail ?? null,
+      subjectId: row.subjectId ?? null,
+      subjectEmail: row.subjectEmail ?? null,
+      createdAt: row.createdAt,
+    }));
+  });
+}
