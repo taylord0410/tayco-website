@@ -2713,5 +2713,1265 @@
     "id": "REF-5E9320F99011",
     "src": "/curated/properties/com-general-construction-seq1-finish-night.jpg",
     "title": "Com General Construction Seq1 Finish Night"
+  },
+  {
+    "id": "REF-23F23B7E46CE",
+    "src": "/curated/roofing/01-1-prep.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 1 · Preparation · Day"
+  },
+  {
+    "id": "REF-12024F32BC25",
+    "src": "/curated/roofing/01-1-prep-night.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 1 · Preparation · Night"
+  },
+  {
+    "id": "REF-8D9332DC9EED",
+    "src": "/curated/roofing/01-1-install.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 1 · Installation · Day"
+  },
+  {
+    "id": "REF-A8DC45C15D62",
+    "src": "/curated/roofing/01-1-install-night.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 1 · Installation · Night"
+  },
+  {
+    "id": "REF-912E5922628C",
+    "src": "/curated/roofing/01-1-finish.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 1 · Finish · Day"
+  },
+  {
+    "id": "REF-48B7DAA72612",
+    "src": "/curated/roofing/01-1-finish-night.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 1 · Finish · Night"
+  },
+  {
+    "id": "REF-4313EE0BE082",
+    "src": "/curated/roofing/01-2-prep.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 2 · Preparation · Day"
+  },
+  {
+    "id": "REF-9A1D79043C78",
+    "src": "/curated/roofing/01-2-prep-night.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 2 · Preparation · Night"
+  },
+  {
+    "id": "REF-A2E4017A71B4",
+    "src": "/curated/roofing/01-2-install.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 2 · Installation · Day"
+  },
+  {
+    "id": "REF-8A970AFFBB2E",
+    "src": "/curated/roofing/01-2-install-night.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 2 · Installation · Night"
+  },
+  {
+    "id": "REF-61F78F97B0DF",
+    "src": "/curated/roofing/01-2-finish.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 2 · Finish · Day"
+  },
+  {
+    "id": "REF-F45525F7E660",
+    "src": "/curated/roofing/01-2-finish-night.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 2 · Finish · Night"
+  },
+  {
+    "id": "REF-FF8B5B7CEB81",
+    "src": "/curated/roofing/01-3-prep.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 3 · Preparation · Day"
+  },
+  {
+    "id": "REF-2F0F09470A67",
+    "src": "/curated/roofing/01-3-prep-night.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 3 · Preparation · Night"
+  },
+  {
+    "id": "REF-DA14F4559530",
+    "src": "/curated/roofing/01-3-install.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 3 · Installation · Day"
+  },
+  {
+    "id": "REF-A1C37A20FE98",
+    "src": "/curated/roofing/01-3-install-night.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 3 · Installation · Night"
+  },
+  {
+    "id": "REF-CA6463E1D1B8",
+    "src": "/curated/roofing/01-3-finish.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 3 · Finish · Day"
+  },
+  {
+    "id": "REF-EE01A905D48B",
+    "src": "/curated/roofing/01-3-finish-night.jpg",
+    "title": "Roofing · Asphalt Shingle · Example 3 · Finish · Night"
+  },
+  {
+    "id": "REF-C8A6F142CD46",
+    "src": "/curated/roofing/02-1-prep.jpg",
+    "title": "Roofing · Architectural Shingle · Example 1 · Preparation · Day"
+  },
+  {
+    "id": "REF-97A0834EAC92",
+    "src": "/curated/roofing/02-1-prep-night.jpg",
+    "title": "Roofing · Architectural Shingle · Example 1 · Preparation · Night"
+  },
+  {
+    "id": "REF-3EF8401253B4",
+    "src": "/curated/roofing/02-1-install.jpg",
+    "title": "Roofing · Architectural Shingle · Example 1 · Installation · Day"
+  },
+  {
+    "id": "REF-D44B72F1A72C",
+    "src": "/curated/roofing/02-1-install-night.jpg",
+    "title": "Roofing · Architectural Shingle · Example 1 · Installation · Night"
+  },
+  {
+    "id": "REF-B48F94860840",
+    "src": "/curated/roofing/02-1-finish.jpg",
+    "title": "Roofing · Architectural Shingle · Example 1 · Finish · Day"
+  },
+  {
+    "id": "REF-B8BCE19E0CAC",
+    "src": "/curated/roofing/02-1-finish-night.jpg",
+    "title": "Roofing · Architectural Shingle · Example 1 · Finish · Night"
+  },
+  {
+    "id": "REF-92B9C6E6A4F0",
+    "src": "/curated/roofing/02-2-prep.jpg",
+    "title": "Roofing · Architectural Shingle · Example 2 · Preparation · Day"
+  },
+  {
+    "id": "REF-17F290B67453",
+    "src": "/curated/roofing/02-2-prep-night.jpg",
+    "title": "Roofing · Architectural Shingle · Example 2 · Preparation · Night"
+  },
+  {
+    "id": "REF-1871F9ED6E2E",
+    "src": "/curated/roofing/02-2-install.jpg",
+    "title": "Roofing · Architectural Shingle · Example 2 · Installation · Day"
+  },
+  {
+    "id": "REF-CA6F2BC7669C",
+    "src": "/curated/roofing/02-2-install-night.jpg",
+    "title": "Roofing · Architectural Shingle · Example 2 · Installation · Night"
+  },
+  {
+    "id": "REF-2769BD9E870B",
+    "src": "/curated/roofing/02-2-finish.jpg",
+    "title": "Roofing · Architectural Shingle · Example 2 · Finish · Day"
+  },
+  {
+    "id": "REF-F66F5FDB4A0E",
+    "src": "/curated/roofing/02-2-finish-night.jpg",
+    "title": "Roofing · Architectural Shingle · Example 2 · Finish · Night"
+  },
+  {
+    "id": "REF-D22DF0C0F148",
+    "src": "/curated/roofing/02-3-prep.jpg",
+    "title": "Roofing · Architectural Shingle · Example 3 · Preparation · Day"
+  },
+  {
+    "id": "REF-09D2F18C7335",
+    "src": "/curated/roofing/02-3-prep-night.jpg",
+    "title": "Roofing · Architectural Shingle · Example 3 · Preparation · Night"
+  },
+  {
+    "id": "REF-2C57135FE851",
+    "src": "/curated/roofing/02-3-install.jpg",
+    "title": "Roofing · Architectural Shingle · Example 3 · Installation · Day"
+  },
+  {
+    "id": "REF-F7AA4BF90CE2",
+    "src": "/curated/roofing/02-3-install-night.jpg",
+    "title": "Roofing · Architectural Shingle · Example 3 · Installation · Night"
+  },
+  {
+    "id": "REF-C93C907DA8C2",
+    "src": "/curated/roofing/02-3-finish.jpg",
+    "title": "Roofing · Architectural Shingle · Example 3 · Finish · Day"
+  },
+  {
+    "id": "REF-FAECE8AC3EB7",
+    "src": "/curated/roofing/02-3-finish-night.jpg",
+    "title": "Roofing · Architectural Shingle · Example 3 · Finish · Night"
+  },
+  {
+    "id": "REF-2DC0B3DC047C",
+    "src": "/curated/roofing/03-1-prep.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 1 · Preparation · Day"
+  },
+  {
+    "id": "REF-DC224966858F",
+    "src": "/curated/roofing/03-1-prep-night.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 1 · Preparation · Night"
+  },
+  {
+    "id": "REF-F1D79244CF26",
+    "src": "/curated/roofing/03-1-install.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 1 · Installation · Day"
+  },
+  {
+    "id": "REF-8381A7A2C880",
+    "src": "/curated/roofing/03-1-install-night.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 1 · Installation · Night"
+  },
+  {
+    "id": "REF-B15A1EA80688",
+    "src": "/curated/roofing/03-1-finish.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 1 · Finish · Day"
+  },
+  {
+    "id": "REF-505C6EE16EE2",
+    "src": "/curated/roofing/03-1-finish-night.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 1 · Finish · Night"
+  },
+  {
+    "id": "REF-3B8EE01B3C88",
+    "src": "/curated/roofing/03-2-prep.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 2 · Preparation · Day"
+  },
+  {
+    "id": "REF-C53005AB8031",
+    "src": "/curated/roofing/03-2-prep-night.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 2 · Preparation · Night"
+  },
+  {
+    "id": "REF-240A8CA38CF2",
+    "src": "/curated/roofing/03-2-install.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 2 · Installation · Day"
+  },
+  {
+    "id": "REF-621A4C3B27FA",
+    "src": "/curated/roofing/03-2-install-night.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 2 · Installation · Night"
+  },
+  {
+    "id": "REF-58BC524EA4F6",
+    "src": "/curated/roofing/03-2-finish.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 2 · Finish · Day"
+  },
+  {
+    "id": "REF-33105AD958ED",
+    "src": "/curated/roofing/03-2-finish-night.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 2 · Finish · Night"
+  },
+  {
+    "id": "REF-F90045BD9EF5",
+    "src": "/curated/roofing/03-3-prep.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 3 · Preparation · Day"
+  },
+  {
+    "id": "REF-EBF81C77BBE5",
+    "src": "/curated/roofing/03-3-prep-night.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 3 · Preparation · Night"
+  },
+  {
+    "id": "REF-5A950C89621E",
+    "src": "/curated/roofing/03-3-install.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 3 · Installation · Day"
+  },
+  {
+    "id": "REF-02D2CC39D33E",
+    "src": "/curated/roofing/03-3-install-night.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 3 · Installation · Night"
+  },
+  {
+    "id": "REF-C247D20AB7CD",
+    "src": "/curated/roofing/03-3-finish.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 3 · Finish · Day"
+  },
+  {
+    "id": "REF-56858001F440",
+    "src": "/curated/roofing/03-3-finish-night.jpg",
+    "title": "Roofing · 3-Tab Shingle · Example 3 · Finish · Night"
+  },
+  {
+    "id": "REF-FF3D75B4F355",
+    "src": "/curated/roofing/04-1-prep.jpg",
+    "title": "Roofing · Metal · Example 1 · Preparation · Day"
+  },
+  {
+    "id": "REF-85E970D307DB",
+    "src": "/curated/roofing/04-1-prep-night.jpg",
+    "title": "Roofing · Metal · Example 1 · Preparation · Night"
+  },
+  {
+    "id": "REF-E34331FB5017",
+    "src": "/curated/roofing/04-1-install.jpg",
+    "title": "Roofing · Metal · Example 1 · Installation · Day"
+  },
+  {
+    "id": "REF-CB549DD114C6",
+    "src": "/curated/roofing/04-1-install-night.jpg",
+    "title": "Roofing · Metal · Example 1 · Installation · Night"
+  },
+  {
+    "id": "REF-016A6435A5FD",
+    "src": "/curated/roofing/04-1-finish.jpg",
+    "title": "Roofing · Metal · Example 1 · Finish · Day"
+  },
+  {
+    "id": "REF-5869E723D969",
+    "src": "/curated/roofing/04-1-finish-night.jpg",
+    "title": "Roofing · Metal · Example 1 · Finish · Night"
+  },
+  {
+    "id": "REF-4FC596BB06BE",
+    "src": "/curated/roofing/04-2-prep.jpg",
+    "title": "Roofing · Metal · Example 2 · Preparation · Day"
+  },
+  {
+    "id": "REF-141B84ECEB8B",
+    "src": "/curated/roofing/04-2-prep-night.jpg",
+    "title": "Roofing · Metal · Example 2 · Preparation · Night"
+  },
+  {
+    "id": "REF-132491BA63EF",
+    "src": "/curated/roofing/04-2-install.jpg",
+    "title": "Roofing · Metal · Example 2 · Installation · Day"
+  },
+  {
+    "id": "REF-7EC288A862F2",
+    "src": "/curated/roofing/04-2-install-night.jpg",
+    "title": "Roofing · Metal · Example 2 · Installation · Night"
+  },
+  {
+    "id": "REF-E5E8279429C4",
+    "src": "/curated/roofing/04-2-finish.jpg",
+    "title": "Roofing · Metal · Example 2 · Finish · Day"
+  },
+  {
+    "id": "REF-3527635E1C14",
+    "src": "/curated/roofing/04-2-finish-night.jpg",
+    "title": "Roofing · Metal · Example 2 · Finish · Night"
+  },
+  {
+    "id": "REF-B1EB19802721",
+    "src": "/curated/roofing/04-3-prep.jpg",
+    "title": "Roofing · Metal · Example 3 · Preparation · Day"
+  },
+  {
+    "id": "REF-4AE6F2E40D46",
+    "src": "/curated/roofing/04-3-prep-night.jpg",
+    "title": "Roofing · Metal · Example 3 · Preparation · Night"
+  },
+  {
+    "id": "REF-245A8CAE8D93",
+    "src": "/curated/roofing/04-3-install.jpg",
+    "title": "Roofing · Metal · Example 3 · Installation · Day"
+  },
+  {
+    "id": "REF-9923C27A7F48",
+    "src": "/curated/roofing/04-3-install-night.jpg",
+    "title": "Roofing · Metal · Example 3 · Installation · Night"
+  },
+  {
+    "id": "REF-085EA22D9912",
+    "src": "/curated/roofing/04-3-finish.jpg",
+    "title": "Roofing · Metal · Example 3 · Finish · Day"
+  },
+  {
+    "id": "REF-1D3BED9A1926",
+    "src": "/curated/roofing/04-3-finish-night.jpg",
+    "title": "Roofing · Metal · Example 3 · Finish · Night"
+  },
+  {
+    "id": "REF-4698B6C8B6A5",
+    "src": "/curated/roofing/05-1-prep.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 1 · Preparation · Day"
+  },
+  {
+    "id": "REF-143EEB10A1A2",
+    "src": "/curated/roofing/05-1-prep-night.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 1 · Preparation · Night"
+  },
+  {
+    "id": "REF-18B79A5AE36E",
+    "src": "/curated/roofing/05-1-install.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 1 · Installation · Day"
+  },
+  {
+    "id": "REF-399E7130082A",
+    "src": "/curated/roofing/05-1-install-night.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 1 · Installation · Night"
+  },
+  {
+    "id": "REF-C4DA0019B10B",
+    "src": "/curated/roofing/05-1-finish.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 1 · Finish · Day"
+  },
+  {
+    "id": "REF-8C2223F5F203",
+    "src": "/curated/roofing/05-1-finish-night.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 1 · Finish · Night"
+  },
+  {
+    "id": "REF-B9DFBD0F10F9",
+    "src": "/curated/roofing/05-2-prep.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 2 · Preparation · Day"
+  },
+  {
+    "id": "REF-42FEF86CF795",
+    "src": "/curated/roofing/05-2-prep-night.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 2 · Preparation · Night"
+  },
+  {
+    "id": "REF-52D9741C17F4",
+    "src": "/curated/roofing/05-2-install.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 2 · Installation · Day"
+  },
+  {
+    "id": "REF-86F95E86A0E7",
+    "src": "/curated/roofing/05-2-install-night.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 2 · Installation · Night"
+  },
+  {
+    "id": "REF-08CA5035F986",
+    "src": "/curated/roofing/05-2-finish.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 2 · Finish · Day"
+  },
+  {
+    "id": "REF-F0F80DA98EEB",
+    "src": "/curated/roofing/05-2-finish-night.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 2 · Finish · Night"
+  },
+  {
+    "id": "REF-321128E7F5E4",
+    "src": "/curated/roofing/05-3-prep.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 3 · Preparation · Day"
+  },
+  {
+    "id": "REF-45679D3145C3",
+    "src": "/curated/roofing/05-3-prep-night.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 3 · Preparation · Night"
+  },
+  {
+    "id": "REF-5E06BD23F86F",
+    "src": "/curated/roofing/05-3-install.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 3 · Installation · Day"
+  },
+  {
+    "id": "REF-EDF9FB1BEAC4",
+    "src": "/curated/roofing/05-3-install-night.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 3 · Installation · Night"
+  },
+  {
+    "id": "REF-2CE9381829D2",
+    "src": "/curated/roofing/05-3-finish.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 3 · Finish · Day"
+  },
+  {
+    "id": "REF-A1FA93264EDA",
+    "src": "/curated/roofing/05-3-finish-night.jpg",
+    "title": "Roofing · Standing Seam Metal · Example 3 · Finish · Night"
+  },
+  {
+    "id": "REF-C8DF37AE4517",
+    "src": "/curated/roofing/06-1-prep.jpg",
+    "title": "Roofing · Cedar Shake · Example 1 · Preparation · Day"
+  },
+  {
+    "id": "REF-25725B260ABD",
+    "src": "/curated/roofing/06-1-prep-night.jpg",
+    "title": "Roofing · Cedar Shake · Example 1 · Preparation · Night"
+  },
+  {
+    "id": "REF-3650B0CE7B82",
+    "src": "/curated/roofing/06-1-install.jpg",
+    "title": "Roofing · Cedar Shake · Example 1 · Installation · Day"
+  },
+  {
+    "id": "REF-85A3E4B56BC9",
+    "src": "/curated/roofing/06-1-install-night.jpg",
+    "title": "Roofing · Cedar Shake · Example 1 · Installation · Night"
+  },
+  {
+    "id": "REF-038A21CC3499",
+    "src": "/curated/roofing/06-1-finish.jpg",
+    "title": "Roofing · Cedar Shake · Example 1 · Finish · Day"
+  },
+  {
+    "id": "REF-FC672C65838C",
+    "src": "/curated/roofing/06-1-finish-night.jpg",
+    "title": "Roofing · Cedar Shake · Example 1 · Finish · Night"
+  },
+  {
+    "id": "REF-D3E8FBEA9F5E",
+    "src": "/curated/roofing/06-2-prep.jpg",
+    "title": "Roofing · Cedar Shake · Example 2 · Preparation · Day"
+  },
+  {
+    "id": "REF-386C680640AD",
+    "src": "/curated/roofing/06-2-prep-night.jpg",
+    "title": "Roofing · Cedar Shake · Example 2 · Preparation · Night"
+  },
+  {
+    "id": "REF-A5D4AD4E4F8B",
+    "src": "/curated/roofing/06-2-install.jpg",
+    "title": "Roofing · Cedar Shake · Example 2 · Installation · Day"
+  },
+  {
+    "id": "REF-25C36A84C38E",
+    "src": "/curated/roofing/06-2-install-night.jpg",
+    "title": "Roofing · Cedar Shake · Example 2 · Installation · Night"
+  },
+  {
+    "id": "REF-6497FE53C94F",
+    "src": "/curated/roofing/06-2-finish.jpg",
+    "title": "Roofing · Cedar Shake · Example 2 · Finish · Day"
+  },
+  {
+    "id": "REF-A5C606C3DBDF",
+    "src": "/curated/roofing/06-2-finish-night.jpg",
+    "title": "Roofing · Cedar Shake · Example 2 · Finish · Night"
+  },
+  {
+    "id": "REF-FB89CD161C11",
+    "src": "/curated/roofing/06-3-prep.jpg",
+    "title": "Roofing · Cedar Shake · Example 3 · Preparation · Day"
+  },
+  {
+    "id": "REF-6D87F95AA6E3",
+    "src": "/curated/roofing/06-3-prep-night.jpg",
+    "title": "Roofing · Cedar Shake · Example 3 · Preparation · Night"
+  },
+  {
+    "id": "REF-D68DCCA64085",
+    "src": "/curated/roofing/06-3-install.jpg",
+    "title": "Roofing · Cedar Shake · Example 3 · Installation · Day"
+  },
+  {
+    "id": "REF-73C50CB5C244",
+    "src": "/curated/roofing/06-3-install-night.jpg",
+    "title": "Roofing · Cedar Shake · Example 3 · Installation · Night"
+  },
+  {
+    "id": "REF-81817629B5A2",
+    "src": "/curated/roofing/06-3-finish.jpg",
+    "title": "Roofing · Cedar Shake · Example 3 · Finish · Day"
+  },
+  {
+    "id": "REF-BA3C64BBBC92",
+    "src": "/curated/roofing/06-3-finish-night.jpg",
+    "title": "Roofing · Cedar Shake · Example 3 · Finish · Night"
+  },
+  {
+    "id": "REF-C407F71D4735",
+    "src": "/curated/roofing/07-1-prep.jpg",
+    "title": "Roofing · Slate · Example 1 · Preparation · Day"
+  },
+  {
+    "id": "REF-EEFDDEF4F83F",
+    "src": "/curated/roofing/07-1-prep-night.jpg",
+    "title": "Roofing · Slate · Example 1 · Preparation · Night"
+  },
+  {
+    "id": "REF-37146523326E",
+    "src": "/curated/roofing/07-1-install.jpg",
+    "title": "Roofing · Slate · Example 1 · Installation · Day"
+  },
+  {
+    "id": "REF-791975EBEF42",
+    "src": "/curated/roofing/07-1-install-night.jpg",
+    "title": "Roofing · Slate · Example 1 · Installation · Night"
+  },
+  {
+    "id": "REF-C5D761E1DB01",
+    "src": "/curated/roofing/07-1-finish.jpg",
+    "title": "Roofing · Slate · Example 1 · Finish · Day"
+  },
+  {
+    "id": "REF-6DF4BE760BC7",
+    "src": "/curated/roofing/07-1-finish-night.jpg",
+    "title": "Roofing · Slate · Example 1 · Finish · Night"
+  },
+  {
+    "id": "REF-360762EB7816",
+    "src": "/curated/roofing/07-2-prep.jpg",
+    "title": "Roofing · Slate · Example 2 · Preparation · Day"
+  },
+  {
+    "id": "REF-374F64E8E5A0",
+    "src": "/curated/roofing/07-2-prep-night.jpg",
+    "title": "Roofing · Slate · Example 2 · Preparation · Night"
+  },
+  {
+    "id": "REF-29D7E0DFC9E9",
+    "src": "/curated/roofing/07-2-install.jpg",
+    "title": "Roofing · Slate · Example 2 · Installation · Day"
+  },
+  {
+    "id": "REF-C5018E45BD0D",
+    "src": "/curated/roofing/07-2-install-night.jpg",
+    "title": "Roofing · Slate · Example 2 · Installation · Night"
+  },
+  {
+    "id": "REF-AC66184EE822",
+    "src": "/curated/roofing/07-2-finish.jpg",
+    "title": "Roofing · Slate · Example 2 · Finish · Day"
+  },
+  {
+    "id": "REF-1E1BB1B8F8E4",
+    "src": "/curated/roofing/07-2-finish-night.jpg",
+    "title": "Roofing · Slate · Example 2 · Finish · Night"
+  },
+  {
+    "id": "REF-E0FB791F6BC1",
+    "src": "/curated/roofing/07-3-prep.jpg",
+    "title": "Roofing · Slate · Example 3 · Preparation · Day"
+  },
+  {
+    "id": "REF-73C3E565930A",
+    "src": "/curated/roofing/07-3-prep-night.jpg",
+    "title": "Roofing · Slate · Example 3 · Preparation · Night"
+  },
+  {
+    "id": "REF-BFFE91DF4296",
+    "src": "/curated/roofing/07-3-install.jpg",
+    "title": "Roofing · Slate · Example 3 · Installation · Day"
+  },
+  {
+    "id": "REF-DC2ED4708554",
+    "src": "/curated/roofing/07-3-install-night.jpg",
+    "title": "Roofing · Slate · Example 3 · Installation · Night"
+  },
+  {
+    "id": "REF-454309AC2593",
+    "src": "/curated/roofing/07-3-finish.jpg",
+    "title": "Roofing · Slate · Example 3 · Finish · Day"
+  },
+  {
+    "id": "REF-A629106CBD89",
+    "src": "/curated/roofing/07-3-finish-night.jpg",
+    "title": "Roofing · Slate · Example 3 · Finish · Night"
+  },
+  {
+    "id": "REF-564ACE23F558",
+    "src": "/curated/roofing/08-1-prep.jpg",
+    "title": "Roofing · Clay Tile · Example 1 · Preparation · Day"
+  },
+  {
+    "id": "REF-21421BF65738",
+    "src": "/curated/roofing/08-1-prep-night.jpg",
+    "title": "Roofing · Clay Tile · Example 1 · Preparation · Night"
+  },
+  {
+    "id": "REF-7276879567B7",
+    "src": "/curated/roofing/08-1-install.jpg",
+    "title": "Roofing · Clay Tile · Example 1 · Installation · Day"
+  },
+  {
+    "id": "REF-4419294C3991",
+    "src": "/curated/roofing/08-1-install-night.jpg",
+    "title": "Roofing · Clay Tile · Example 1 · Installation · Night"
+  },
+  {
+    "id": "REF-EF4FB3DD988D",
+    "src": "/curated/roofing/08-1-finish.jpg",
+    "title": "Roofing · Clay Tile · Example 1 · Finish · Day"
+  },
+  {
+    "id": "REF-69AE147ACF5C",
+    "src": "/curated/roofing/08-1-finish-night.jpg",
+    "title": "Roofing · Clay Tile · Example 1 · Finish · Night"
+  },
+  {
+    "id": "REF-CDA5ADC7BFE7",
+    "src": "/curated/roofing/08-2-prep.jpg",
+    "title": "Roofing · Clay Tile · Example 2 · Preparation · Day"
+  },
+  {
+    "id": "REF-A106DC344FFE",
+    "src": "/curated/roofing/08-2-prep-night.jpg",
+    "title": "Roofing · Clay Tile · Example 2 · Preparation · Night"
+  },
+  {
+    "id": "REF-611BDFBCF2AF",
+    "src": "/curated/roofing/08-2-install.jpg",
+    "title": "Roofing · Clay Tile · Example 2 · Installation · Day"
+  },
+  {
+    "id": "REF-FA31BEAAE7AB",
+    "src": "/curated/roofing/08-2-install-night.jpg",
+    "title": "Roofing · Clay Tile · Example 2 · Installation · Night"
+  },
+  {
+    "id": "REF-472C3C6A1ECF",
+    "src": "/curated/roofing/08-2-finish.jpg",
+    "title": "Roofing · Clay Tile · Example 2 · Finish · Day"
+  },
+  {
+    "id": "REF-B4B33C94ACC9",
+    "src": "/curated/roofing/08-2-finish-night.jpg",
+    "title": "Roofing · Clay Tile · Example 2 · Finish · Night"
+  },
+  {
+    "id": "REF-6963D9E449D9",
+    "src": "/curated/roofing/08-3-prep.jpg",
+    "title": "Roofing · Clay Tile · Example 3 · Preparation · Day"
+  },
+  {
+    "id": "REF-39118F184B46",
+    "src": "/curated/roofing/08-3-prep-night.jpg",
+    "title": "Roofing · Clay Tile · Example 3 · Preparation · Night"
+  },
+  {
+    "id": "REF-12A151D47849",
+    "src": "/curated/roofing/08-3-install.jpg",
+    "title": "Roofing · Clay Tile · Example 3 · Installation · Day"
+  },
+  {
+    "id": "REF-68BD3BFDAE99",
+    "src": "/curated/roofing/08-3-install-night.jpg",
+    "title": "Roofing · Clay Tile · Example 3 · Installation · Night"
+  },
+  {
+    "id": "REF-1F8F78B95D5C",
+    "src": "/curated/roofing/08-3-finish.jpg",
+    "title": "Roofing · Clay Tile · Example 3 · Finish · Day"
+  },
+  {
+    "id": "REF-9D04482A0E6A",
+    "src": "/curated/roofing/08-3-finish-night.jpg",
+    "title": "Roofing · Clay Tile · Example 3 · Finish · Night"
+  },
+  {
+    "id": "REF-462328662966",
+    "src": "/curated/roofing/09-1-prep.jpg",
+    "title": "Roofing · Concrete Tile · Example 1 · Preparation · Day"
+  },
+  {
+    "id": "REF-FDFF724F5B95",
+    "src": "/curated/roofing/09-1-prep-night.jpg",
+    "title": "Roofing · Concrete Tile · Example 1 · Preparation · Night"
+  },
+  {
+    "id": "REF-7F0F6EF2A969",
+    "src": "/curated/roofing/09-1-install.jpg",
+    "title": "Roofing · Concrete Tile · Example 1 · Installation · Day"
+  },
+  {
+    "id": "REF-B73080A36163",
+    "src": "/curated/roofing/09-1-install-night.jpg",
+    "title": "Roofing · Concrete Tile · Example 1 · Installation · Night"
+  },
+  {
+    "id": "REF-465CD651A6FD",
+    "src": "/curated/roofing/09-1-finish.jpg",
+    "title": "Roofing · Concrete Tile · Example 1 · Finish · Day"
+  },
+  {
+    "id": "REF-5E7AC15373FC",
+    "src": "/curated/roofing/09-1-finish-night.jpg",
+    "title": "Roofing · Concrete Tile · Example 1 · Finish · Night"
+  },
+  {
+    "id": "REF-8822CE91EB19",
+    "src": "/curated/roofing/09-2-prep.jpg",
+    "title": "Roofing · Concrete Tile · Example 2 · Preparation · Day"
+  },
+  {
+    "id": "REF-40357AA5FF11",
+    "src": "/curated/roofing/09-2-prep-night.jpg",
+    "title": "Roofing · Concrete Tile · Example 2 · Preparation · Night"
+  },
+  {
+    "id": "REF-92F671D68F23",
+    "src": "/curated/roofing/09-2-install.jpg",
+    "title": "Roofing · Concrete Tile · Example 2 · Installation · Day"
+  },
+  {
+    "id": "REF-2D164B475404",
+    "src": "/curated/roofing/09-2-install-night.jpg",
+    "title": "Roofing · Concrete Tile · Example 2 · Installation · Night"
+  },
+  {
+    "id": "REF-DA77F6EA7119",
+    "src": "/curated/roofing/09-2-finish.jpg",
+    "title": "Roofing · Concrete Tile · Example 2 · Finish · Day"
+  },
+  {
+    "id": "REF-2B7A0B0BDBB6",
+    "src": "/curated/roofing/09-2-finish-night.jpg",
+    "title": "Roofing · Concrete Tile · Example 2 · Finish · Night"
+  },
+  {
+    "id": "REF-31D7FFB87AB7",
+    "src": "/curated/roofing/09-3-prep.jpg",
+    "title": "Roofing · Concrete Tile · Example 3 · Preparation · Day"
+  },
+  {
+    "id": "REF-6EC7D9AC4BD3",
+    "src": "/curated/roofing/09-3-prep-night.jpg",
+    "title": "Roofing · Concrete Tile · Example 3 · Preparation · Night"
+  },
+  {
+    "id": "REF-FD606658758A",
+    "src": "/curated/roofing/09-3-install.jpg",
+    "title": "Roofing · Concrete Tile · Example 3 · Installation · Day"
+  },
+  {
+    "id": "REF-8884388CED79",
+    "src": "/curated/roofing/09-3-install-night.jpg",
+    "title": "Roofing · Concrete Tile · Example 3 · Installation · Night"
+  },
+  {
+    "id": "REF-21A9A68A14A0",
+    "src": "/curated/roofing/09-3-finish.jpg",
+    "title": "Roofing · Concrete Tile · Example 3 · Finish · Day"
+  },
+  {
+    "id": "REF-D9AE71697F66",
+    "src": "/curated/roofing/09-3-finish-night.jpg",
+    "title": "Roofing · Concrete Tile · Example 3 · Finish · Night"
+  },
+  {
+    "id": "REF-64192110AF1A",
+    "src": "/curated/roofing/10-1-prep.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 1 · Preparation · Day"
+  },
+  {
+    "id": "REF-5B3AC1F0FC36",
+    "src": "/curated/roofing/10-1-prep-night.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 1 · Preparation · Night"
+  },
+  {
+    "id": "REF-6B94F22CDE9F",
+    "src": "/curated/roofing/10-1-install.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 1 · Installation · Day"
+  },
+  {
+    "id": "REF-A18C9AB67255",
+    "src": "/curated/roofing/10-1-install-night.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 1 · Installation · Night"
+  },
+  {
+    "id": "REF-47A94D4ADFBF",
+    "src": "/curated/roofing/10-1-finish.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 1 · Finish · Day"
+  },
+  {
+    "id": "REF-25CB6BE227F6",
+    "src": "/curated/roofing/10-1-finish-night.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 1 · Finish · Night"
+  },
+  {
+    "id": "REF-B33C70FEAEE9",
+    "src": "/curated/roofing/10-2-prep.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 2 · Preparation · Day"
+  },
+  {
+    "id": "REF-35368003BC21",
+    "src": "/curated/roofing/10-2-prep-night.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 2 · Preparation · Night"
+  },
+  {
+    "id": "REF-F3C26E7BBADB",
+    "src": "/curated/roofing/10-2-install.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 2 · Installation · Day"
+  },
+  {
+    "id": "REF-C7CA4E121C70",
+    "src": "/curated/roofing/10-2-install-night.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 2 · Installation · Night"
+  },
+  {
+    "id": "REF-A675556C3E07",
+    "src": "/curated/roofing/10-2-finish.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 2 · Finish · Day"
+  },
+  {
+    "id": "REF-E830E4EE0D5C",
+    "src": "/curated/roofing/10-2-finish-night.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 2 · Finish · Night"
+  },
+  {
+    "id": "REF-65356E58E50C",
+    "src": "/curated/roofing/10-3-prep.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 3 · Preparation · Day"
+  },
+  {
+    "id": "REF-DA7DBE960787",
+    "src": "/curated/roofing/10-3-prep-night.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 3 · Preparation · Night"
+  },
+  {
+    "id": "REF-9F5F5DA5F230",
+    "src": "/curated/roofing/10-3-install.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 3 · Installation · Day"
+  },
+  {
+    "id": "REF-2810DBFD020C",
+    "src": "/curated/roofing/10-3-install-night.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 3 · Installation · Night"
+  },
+  {
+    "id": "REF-059E0E348BBD",
+    "src": "/curated/roofing/10-3-finish.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 3 · Finish · Day"
+  },
+  {
+    "id": "REF-3863D03C26AE",
+    "src": "/curated/roofing/10-3-finish-night.jpg",
+    "title": "Roofing · Synthetic Shingle · Example 3 · Finish · Night"
+  },
+  {
+    "id": "REF-C4FB5130D64B",
+    "src": "/curated/roofing/11-1-prep.jpg",
+    "title": "Roofing · TPO · Example 1 · Preparation · Day"
+  },
+  {
+    "id": "REF-B7CD7670CC02",
+    "src": "/curated/roofing/11-1-prep-night.jpg",
+    "title": "Roofing · TPO · Example 1 · Preparation · Night"
+  },
+  {
+    "id": "REF-B83C2481DB77",
+    "src": "/curated/roofing/11-1-install.jpg",
+    "title": "Roofing · TPO · Example 1 · Installation · Day"
+  },
+  {
+    "id": "REF-E6A393AD4604",
+    "src": "/curated/roofing/11-1-install-night.jpg",
+    "title": "Roofing · TPO · Example 1 · Installation · Night"
+  },
+  {
+    "id": "REF-B5B13B84A19B",
+    "src": "/curated/roofing/11-1-finish.jpg",
+    "title": "Roofing · TPO · Example 1 · Finish · Day"
+  },
+  {
+    "id": "REF-48CDBA3E5F75",
+    "src": "/curated/roofing/11-1-finish-night.jpg",
+    "title": "Roofing · TPO · Example 1 · Finish · Night"
+  },
+  {
+    "id": "REF-50A4320AD97E",
+    "src": "/curated/roofing/11-2-prep.jpg",
+    "title": "Roofing · TPO · Example 2 · Preparation · Day"
+  },
+  {
+    "id": "REF-F1E801616534",
+    "src": "/curated/roofing/11-2-prep-night.jpg",
+    "title": "Roofing · TPO · Example 2 · Preparation · Night"
+  },
+  {
+    "id": "REF-BF4627426F69",
+    "src": "/curated/roofing/11-2-install.jpg",
+    "title": "Roofing · TPO · Example 2 · Installation · Day"
+  },
+  {
+    "id": "REF-E098F66F54A4",
+    "src": "/curated/roofing/11-2-install-night.jpg",
+    "title": "Roofing · TPO · Example 2 · Installation · Night"
+  },
+  {
+    "id": "REF-9FDCBCE6AE69",
+    "src": "/curated/roofing/11-2-finish.jpg",
+    "title": "Roofing · TPO · Example 2 · Finish · Day"
+  },
+  {
+    "id": "REF-BA6E8BC513C4",
+    "src": "/curated/roofing/11-2-finish-night.jpg",
+    "title": "Roofing · TPO · Example 2 · Finish · Night"
+  },
+  {
+    "id": "REF-DF2C7F355393",
+    "src": "/curated/roofing/11-3-prep.jpg",
+    "title": "Roofing · TPO · Example 3 · Preparation · Day"
+  },
+  {
+    "id": "REF-025DC30E4923",
+    "src": "/curated/roofing/11-3-prep-night.jpg",
+    "title": "Roofing · TPO · Example 3 · Preparation · Night"
+  },
+  {
+    "id": "REF-C5F217838574",
+    "src": "/curated/roofing/11-3-install.jpg",
+    "title": "Roofing · TPO · Example 3 · Installation · Day"
+  },
+  {
+    "id": "REF-050E80D0AB2B",
+    "src": "/curated/roofing/11-3-install-night.jpg",
+    "title": "Roofing · TPO · Example 3 · Installation · Night"
+  },
+  {
+    "id": "REF-32409830D0E1",
+    "src": "/curated/roofing/11-3-finish.jpg",
+    "title": "Roofing · TPO · Example 3 · Finish · Day"
+  },
+  {
+    "id": "REF-A4D044B8C8BA",
+    "src": "/curated/roofing/11-3-finish-night.jpg",
+    "title": "Roofing · TPO · Example 3 · Finish · Night"
+  },
+  {
+    "id": "REF-E8E04E3AC0B4",
+    "src": "/curated/roofing/12-1-prep.jpg",
+    "title": "Roofing · EPDM · Example 1 · Preparation · Day"
+  },
+  {
+    "id": "REF-22FB78DB91E7",
+    "src": "/curated/roofing/12-1-prep-night.jpg",
+    "title": "Roofing · EPDM · Example 1 · Preparation · Night"
+  },
+  {
+    "id": "REF-B03A176BCA7B",
+    "src": "/curated/roofing/12-1-install.jpg",
+    "title": "Roofing · EPDM · Example 1 · Installation · Day"
+  },
+  {
+    "id": "REF-111D1B4DB8A0",
+    "src": "/curated/roofing/12-1-install-night.jpg",
+    "title": "Roofing · EPDM · Example 1 · Installation · Night"
+  },
+  {
+    "id": "REF-DE48DC96C10A",
+    "src": "/curated/roofing/12-1-finish.jpg",
+    "title": "Roofing · EPDM · Example 1 · Finish · Day"
+  },
+  {
+    "id": "REF-473FCCD11E4C",
+    "src": "/curated/roofing/12-1-finish-night.jpg",
+    "title": "Roofing · EPDM · Example 1 · Finish · Night"
+  },
+  {
+    "id": "REF-7FD9905BC2C6",
+    "src": "/curated/roofing/12-2-prep.jpg",
+    "title": "Roofing · EPDM · Example 2 · Preparation · Day"
+  },
+  {
+    "id": "REF-BAE1BA073D42",
+    "src": "/curated/roofing/12-2-prep-night.jpg",
+    "title": "Roofing · EPDM · Example 2 · Preparation · Night"
+  },
+  {
+    "id": "REF-751C4121E19E",
+    "src": "/curated/roofing/12-2-install.jpg",
+    "title": "Roofing · EPDM · Example 2 · Installation · Day"
+  },
+  {
+    "id": "REF-1B9299EEA244",
+    "src": "/curated/roofing/12-2-install-night.jpg",
+    "title": "Roofing · EPDM · Example 2 · Installation · Night"
+  },
+  {
+    "id": "REF-0D4A2B228355",
+    "src": "/curated/roofing/12-2-finish.jpg",
+    "title": "Roofing · EPDM · Example 2 · Finish · Day"
+  },
+  {
+    "id": "REF-90D6D8C1CE50",
+    "src": "/curated/roofing/12-2-finish-night.jpg",
+    "title": "Roofing · EPDM · Example 2 · Finish · Night"
+  },
+  {
+    "id": "REF-A8119693A9CD",
+    "src": "/curated/roofing/12-3-prep.jpg",
+    "title": "Roofing · EPDM · Example 3 · Preparation · Day"
+  },
+  {
+    "id": "REF-8D8506BA1109",
+    "src": "/curated/roofing/12-3-prep-night.jpg",
+    "title": "Roofing · EPDM · Example 3 · Preparation · Night"
+  },
+  {
+    "id": "REF-3EC2CF8AB0E8",
+    "src": "/curated/roofing/12-3-install.jpg",
+    "title": "Roofing · EPDM · Example 3 · Installation · Day"
+  },
+  {
+    "id": "REF-26513D2F7B74",
+    "src": "/curated/roofing/12-3-install-night.jpg",
+    "title": "Roofing · EPDM · Example 3 · Installation · Night"
+  },
+  {
+    "id": "REF-1FF91DC5EB4B",
+    "src": "/curated/roofing/12-3-finish.jpg",
+    "title": "Roofing · EPDM · Example 3 · Finish · Day"
+  },
+  {
+    "id": "REF-128560410D8B",
+    "src": "/curated/roofing/12-3-finish-night.jpg",
+    "title": "Roofing · EPDM · Example 3 · Finish · Night"
+  },
+  {
+    "id": "REF-1807E26830A3",
+    "src": "/curated/roofing/13-1-prep.jpg",
+    "title": "Roofing · PVC · Example 1 · Preparation · Day"
+  },
+  {
+    "id": "REF-6AF885ABC3E8",
+    "src": "/curated/roofing/13-1-prep-night.jpg",
+    "title": "Roofing · PVC · Example 1 · Preparation · Night"
+  },
+  {
+    "id": "REF-872DBF5B8171",
+    "src": "/curated/roofing/13-1-install.jpg",
+    "title": "Roofing · PVC · Example 1 · Installation · Day"
+  },
+  {
+    "id": "REF-830F925CAE4C",
+    "src": "/curated/roofing/13-1-install-night.jpg",
+    "title": "Roofing · PVC · Example 1 · Installation · Night"
+  },
+  {
+    "id": "REF-2E2097F5FA09",
+    "src": "/curated/roofing/13-1-finish.jpg",
+    "title": "Roofing · PVC · Example 1 · Finish · Day"
+  },
+  {
+    "id": "REF-A5258A262711",
+    "src": "/curated/roofing/13-1-finish-night.jpg",
+    "title": "Roofing · PVC · Example 1 · Finish · Night"
+  },
+  {
+    "id": "REF-73290F59FBA5",
+    "src": "/curated/roofing/13-2-prep.jpg",
+    "title": "Roofing · PVC · Example 2 · Preparation · Day"
+  },
+  {
+    "id": "REF-37998BE49DF0",
+    "src": "/curated/roofing/13-2-prep-night.jpg",
+    "title": "Roofing · PVC · Example 2 · Preparation · Night"
+  },
+  {
+    "id": "REF-BF26F4CF223D",
+    "src": "/curated/roofing/13-2-install.jpg",
+    "title": "Roofing · PVC · Example 2 · Installation · Day"
+  },
+  {
+    "id": "REF-CF2F82361E57",
+    "src": "/curated/roofing/13-2-install-night.jpg",
+    "title": "Roofing · PVC · Example 2 · Installation · Night"
+  },
+  {
+    "id": "REF-684FB55E0D85",
+    "src": "/curated/roofing/13-2-finish.jpg",
+    "title": "Roofing · PVC · Example 2 · Finish · Day"
+  },
+  {
+    "id": "REF-89DE2F5D8827",
+    "src": "/curated/roofing/13-2-finish-night.jpg",
+    "title": "Roofing · PVC · Example 2 · Finish · Night"
+  },
+  {
+    "id": "REF-7A973BB6BAEB",
+    "src": "/curated/roofing/13-3-prep.jpg",
+    "title": "Roofing · PVC · Example 3 · Preparation · Day"
+  },
+  {
+    "id": "REF-A60EFAA9BD31",
+    "src": "/curated/roofing/13-3-prep-night.jpg",
+    "title": "Roofing · PVC · Example 3 · Preparation · Night"
+  },
+  {
+    "id": "REF-EF25B7776C9F",
+    "src": "/curated/roofing/13-3-install.jpg",
+    "title": "Roofing · PVC · Example 3 · Installation · Day"
+  },
+  {
+    "id": "REF-8A83C4D115CB",
+    "src": "/curated/roofing/13-3-install-night.jpg",
+    "title": "Roofing · PVC · Example 3 · Installation · Night"
+  },
+  {
+    "id": "REF-343565A1D6B6",
+    "src": "/curated/roofing/13-3-finish.jpg",
+    "title": "Roofing · PVC · Example 3 · Finish · Day"
+  },
+  {
+    "id": "REF-DF7397376205",
+    "src": "/curated/roofing/13-3-finish-night.jpg",
+    "title": "Roofing · PVC · Example 3 · Finish · Night"
+  },
+  {
+    "id": "REF-6247FF30C604",
+    "src": "/curated/roofing/14-1-prep.jpg",
+    "title": "Roofing · Modified Bitumen · Example 1 · Preparation · Day"
+  },
+  {
+    "id": "REF-66E542E20409",
+    "src": "/curated/roofing/14-1-prep-night.jpg",
+    "title": "Roofing · Modified Bitumen · Example 1 · Preparation · Night"
+  },
+  {
+    "id": "REF-68C9D8EB034C",
+    "src": "/curated/roofing/14-1-install.jpg",
+    "title": "Roofing · Modified Bitumen · Example 1 · Installation · Day"
+  },
+  {
+    "id": "REF-DF221CA59558",
+    "src": "/curated/roofing/14-1-install-night.jpg",
+    "title": "Roofing · Modified Bitumen · Example 1 · Installation · Night"
+  },
+  {
+    "id": "REF-A19F4CC2AD63",
+    "src": "/curated/roofing/14-1-finish.jpg",
+    "title": "Roofing · Modified Bitumen · Example 1 · Finish · Day"
+  },
+  {
+    "id": "REF-3758CDA3D47F",
+    "src": "/curated/roofing/14-1-finish-night.jpg",
+    "title": "Roofing · Modified Bitumen · Example 1 · Finish · Night"
+  },
+  {
+    "id": "REF-EBA669A84174",
+    "src": "/curated/roofing/14-2-prep.jpg",
+    "title": "Roofing · Modified Bitumen · Example 2 · Preparation · Day"
+  },
+  {
+    "id": "REF-EDC4B81DA834",
+    "src": "/curated/roofing/14-2-prep-night.jpg",
+    "title": "Roofing · Modified Bitumen · Example 2 · Preparation · Night"
+  },
+  {
+    "id": "REF-5DFCD2151290",
+    "src": "/curated/roofing/14-2-install.jpg",
+    "title": "Roofing · Modified Bitumen · Example 2 · Installation · Day"
+  },
+  {
+    "id": "REF-C0A26BF024F6",
+    "src": "/curated/roofing/14-2-install-night.jpg",
+    "title": "Roofing · Modified Bitumen · Example 2 · Installation · Night"
+  },
+  {
+    "id": "REF-BA4339E113DC",
+    "src": "/curated/roofing/14-2-finish.jpg",
+    "title": "Roofing · Modified Bitumen · Example 2 · Finish · Day"
+  },
+  {
+    "id": "REF-51602AA8D824",
+    "src": "/curated/roofing/14-2-finish-night.jpg",
+    "title": "Roofing · Modified Bitumen · Example 2 · Finish · Night"
+  },
+  {
+    "id": "REF-1491568AE7A0",
+    "src": "/curated/roofing/14-3-prep.jpg",
+    "title": "Roofing · Modified Bitumen · Example 3 · Preparation · Day"
+  },
+  {
+    "id": "REF-C435C6A7180B",
+    "src": "/curated/roofing/14-3-prep-night.jpg",
+    "title": "Roofing · Modified Bitumen · Example 3 · Preparation · Night"
+  },
+  {
+    "id": "REF-ADB2E900A822",
+    "src": "/curated/roofing/14-3-install.jpg",
+    "title": "Roofing · Modified Bitumen · Example 3 · Installation · Day"
+  },
+  {
+    "id": "REF-BF0C4FFA1618",
+    "src": "/curated/roofing/14-3-install-night.jpg",
+    "title": "Roofing · Modified Bitumen · Example 3 · Installation · Night"
+  },
+  {
+    "id": "REF-61ABBF8F6F40",
+    "src": "/curated/roofing/14-3-finish.jpg",
+    "title": "Roofing · Modified Bitumen · Example 3 · Finish · Day"
+  },
+  {
+    "id": "REF-87C65B8EB634",
+    "src": "/curated/roofing/14-3-finish-night.jpg",
+    "title": "Roofing · Modified Bitumen · Example 3 · Finish · Night"
   }
 ]

@@ -13,6 +13,7 @@ const publicPages = new Set([
   "/multifamily",
   "/townhomes",
   "/commercial",
+  "/roofing",
   "/properties",
   "/investor",
   "/estimate",

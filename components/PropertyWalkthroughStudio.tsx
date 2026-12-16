@@ -2258,7 +2258,11 @@ export function PropertyWalkthroughStudioModal({
             {/* ── EQUILIBRIUM BOTTOM BAR: ONE SHORT WORK NAME + ONE REQUEST ESTIMATE CTA ── */}
             <div className="px-4 sm:px-6 py-3 bg-[#050A14] border-t border-white/10 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-4 shrink-0">
               <h3 className="tayco-card-title text-sm sm:text-lg text-white tracking-tight truncate text-center sm:text-left">
-                {shortWorkName}
+                {studioMode === "specialty" && activeSpecialty?.specialtyId === "roofing" ? (
+                  <Link href="/roofing" className="text-[#F3D37A] hover:underline">
+                    Explore 14 roofing systems →
+                  </Link>
+                ) : shortWorkName}
               </h3>
               <Link
                 href={`/estimate?property=${encodeURIComponent(

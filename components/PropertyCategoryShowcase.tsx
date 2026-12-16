@@ -792,6 +792,11 @@ function MarketSpecialtyInteractiveCard({
             />
           </button>
         </TaycoCardFooterBar>
+        {service.specialtyId === "roofing" && (
+          <Link href="/roofing" className="mt-2 flex min-h-11 items-center justify-center border-t border-white/10 pt-2 text-sm font-semibold text-[#F3D37A] hover:underline">
+            Explore 14 roofing systems →
+          </Link>
+        )}
       </div>
     </article>
   );

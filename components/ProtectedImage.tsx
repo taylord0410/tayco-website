@@ -17,11 +17,28 @@ export interface ProtectedImageProps {
   syncUrls?: string[];
   /** Optional flag to exclude decorative ambient blur backdrops from duplicate slot auditing */
   auditIgnore?: boolean;
+  onLoadError?: () => void;
 }
 
 const decodedSurfaceCache = new Map<string, Promise<HTMLCanvasElement>>();
 const resolvedSurfaceMap = new Map<string, HTMLCanvasElement>();
 const resolvedContentHashMap = new Map<string, string>();
+// Bound the full-size decoded surfaces for the 252-view roofing explorer.
+// Mounted canvases retain their own surface for resizing, independent of this cache.
+const roofSurfaces = new Set<string>();
+
+function rememberRoofSurface(src: string) {
+  if (!src.startsWith("/curated/roofing/")) return;
+  roofSurfaces.delete(src);
+  roofSurfaces.add(src);
+  if (roofSurfaces.size <= 12) return; // Two complete day/night sequences
+  const oldest = roofSurfaces.values().next().value;
+  if (!oldest) return;
+  roofSurfaces.delete(oldest);
+  decodedSurfaceCache.delete(oldest);
+  resolvedSurfaceMap.delete(oldest);
+  resolvedContentHashMap.delete(oldest);
+}
 let canvasPrototypesLocked = false;
 let captureGuardInstalled = false;
 let cachedForensicGrainTile: HTMLCanvasElement | null = null;
@@ -462,12 +479,18 @@ export function fetchDecodedSurface(src: string): Promise<HTMLCanvasElement> {
         if (cleanSrc === "/logo.png" || lower.endsWith(".png")) {
           ctx.drawImage(bitmap, 0, 0, w, h);
         } else {
-          paintOpticalShieldedBitmap(ctx, bitmap, w, h, cleanSrc);
+          // Keep the optical protection, but use the same framing for all six
+          // views of one roof so a lighting change doesn't rotate the scene.
+          const frameKey = cleanSrc.startsWith("/curated/roofing/")
+            ? cleanSrc.replace(/-(prep|install|finish)(-night)?\.jpg$/, "")
+            : cleanSrc;
+          paintOpticalShieldedBitmap(ctx, bitmap, w, h, frameKey);
         }
       }
       bitmap.close();
       resolvedContentHashMap.set(src, contentHash);
       resolvedSurfaceMap.set(src, offscreen);
+      rememberRoofSurface(src);
       return offscreen;
     })
     .catch((err) => {
@@ -609,6 +632,7 @@ export default function ProtectedImage({
   height,
   syncUrls,
   auditIgnore = false,
+  onLoadError,
 }: ProtectedImageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const prevSurfaceRef = useRef<HTMLCanvasElement | null>(null);
@@ -780,8 +804,15 @@ export default function ProtectedImage({
       !activeSyncUrls || activeSyncUrls.length === 0 || activeSyncUrls.every((u) => resolvedSurfaceMap.has(u));
 
     if (immediateSurface && groupReady) {
+      rememberRoofSurface(src);
       const sharedStart = getSharedTransitionStartTime();
       paintAndCrossfade(immediateSurface, sharedStart);
+    } else if (!activeSyncUrls?.length && src.startsWith("/curated/roofing/")) {
+      fetchDecodedSurface(src).then((surface) => {
+        if (!cancelled) paintAndCrossfade(surface, getSharedTransitionStartTime());
+      }).catch(() => {
+        if (!cancelled) onLoadError?.();
+      });
     } else {
       const bundle = activeSyncUrls && activeSyncUrls.length > 0 ? [src, ...activeSyncUrls] : [src];
       waitForDecodedSurfaces(bundle)
@@ -805,7 +836,7 @@ export default function ProtectedImage({
         rafRef.current = 0;
       }
     };
-  }, [src, shouldLoad]);
+  }, [src, shouldLoad, onLoadError]);
 
   const computedClassName = fill
     ? `absolute inset-0 w-full h-full ${className}`.trim()

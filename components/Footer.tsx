@@ -33,6 +33,7 @@ export default function Footer() {
               <li><Link href="/multifamily" className="inline-block py-0.5 text-[#F3D37A] hover:text-white font-semibold transition-colors">Multifamily →</Link></li>
               <li><Link href="/townhomes" className="inline-block py-0.5 text-[#F3D37A] hover:text-white font-semibold transition-colors">Townhomes →</Link></li>
               <li><Link href="/commercial" className="inline-block py-0.5 text-[#F3D37A] hover:text-white font-semibold transition-colors">Commercial →</Link></li>
+              <li><Link href="/roofing" className="inline-block py-0.5 text-[#F3D37A] hover:text-white font-semibold transition-colors">Roofing Gallery →</Link></li>
             </ul>
             <ul className="space-y-2 text-sm">{COMPANY_SERVICES.map(service => <li key={service.label}><Link href={service.href} className="inline-block py-1 text-slate-400 hover:text-white transition-colors">{service.label}</Link></li>)}</ul>
           </nav>

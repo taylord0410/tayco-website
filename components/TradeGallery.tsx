@@ -271,6 +271,14 @@ export default function TradeGallery() {
         </TaycoPillDock>
       </div>
 
+      {trade.slug === "roofing" && (
+        <div className="flex justify-center">
+          <Link href="/roofing" className="tayco-atelier-btn-gold text-center">
+            Explore all 14 roofing systems →
+          </Link>
+        </div>
+      )}
+
       {/* 4-Division Same-Building 3-Stage Progression Grid for the Active Specialty */}
       <div
         className="grid md:grid-cols-2 xl:grid-cols-4 gap-6 max-md:flex max-md:overflow-x-auto max-md:snap-x max-md:snap-mandatory max-md:pb-3 tayco-no-scrollbar"

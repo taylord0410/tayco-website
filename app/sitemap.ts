@@ -11,6 +11,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { path: "/multifamily", priority: 0.9, changeFrequency: "weekly" },
     { path: "/townhomes", priority: 0.9, changeFrequency: "weekly" },
     { path: "/commercial", priority: 0.9, changeFrequency: "weekly" },
+    { path: "/roofing", priority: 0.9, changeFrequency: "monthly" },
     { path: "/properties", priority: 0.85, changeFrequency: "weekly" },
     { path: "/estimate", priority: 0.9, changeFrequency: "monthly" },
     { path: "/investor", priority: 0.8, changeFrequency: "monthly" },
